@@ -1,0 +1,95 @@
+import { useState } from 'react';
+import { Button, Group, NumberInput, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Modal } from '@mantine/core';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useParams } from 'react-router-dom';
+import { api, post } from '../api';
+import { useAuth } from '../auth';
+import { dateLabel, depositText, pkr, signed, timeLabel, todayPk, waterText } from '../format';
+import { Card, Empty, Page, Stat, StatusBadge, confirmAction, downloadCsv, fail, ok } from '../components/ui';
+import MoveBalance from '../components/MoveBalance';
+import { STATUS } from './Customers';
+
+export default function CustomerDetail() {
+  const { id } = useParams();
+  const qc = useQueryClient();
+  const { me } = useAuth();
+  const owner = me!.role === 'OWNER';
+  const c = useQuery({ queryKey: ['customer', id], queryFn: () => api(`/customers/${id}`) });
+  const st = useQuery({ queryKey: ['stmt', id], queryFn: () => api(`/customers/${id}/statement`) });
+  const bt = useQuery({ queryKey: ['bottles', id], queryFn: () => api(`/customers/${id}/bottles`) });
+  const pr = useQuery({ queryKey: ['cprices', id], queryFn: () => api(`/customers/${id}/prices`) });
+  const [moving, setMoving] = useState(false);
+  const [pricing, setPricing] = useState(false);
+  const refresh = () => ['customer', 'stmt', 'bottles', 'cprices'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
+  if (!c.data) return null;
+  const x = c.data, s = STATUS[x.status];
+  const dep = bt.data;
+  const act = (path: string, msg: string, body: object = {}) => post(`/customers/${id}/${path}`, body).then(() => { ok(msg); refresh(); }).catch(fail);
+  return (
+    <Page title={`${x.name} · ${x.number}`} actions={<Group>
+      {(owner || me!.role === 'ADMIN') && <Button onClick={() => setMoving(true)}>Move balance</Button>}
+      {owner && <Button variant="default" onClick={() => setPricing(true)}>Change prices</Button>}
+      {x.status === 'ACTIVE' && me!.role === 'ADMIN' && <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Request deactivation?', <Stack><Text size="sm">The owner approves it in Approvals.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Send request', () => act('request-deactivation', 'Deactivation requested.', { reason: why })); }}>Request deactivation</Button>}
+      {owner && ['ACTIVE', 'DEACTIVATION_REQUESTED'].includes(x.status) && <Button color="red" variant="light" onClick={() => confirmAction('Deactivate ' + x.name + '?', 'Deliveries stop. Payments and bottle returns are still allowed.', 'Deactivate', () => act('deactivate', x.name + ' deactivated.'))}>Deactivate</Button>}
+      {owner && x.status === 'DEACTIVATED' && <Button variant="default" onClick={() => act('reactivate', x.name + ' is active again.')}>Reactivate</Button>}
+      {owner && x.status === 'REJECTED' && <Button variant="default" onClick={() => act('review-again', x.name + ' is waiting for approval again.')}>Review again</Button>}
+    </Group>}>
+      <Group><StatusBadge color={s[1]}>{s[0]}</StatusBadge><Text c="dimmed">{x.phone} · {x.address || 'No address'} · {x.area?.name ?? 'Area not set'}</Text></Group>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
+        <Stat label="Water bill" value={waterText(x.waterBalance)} color={x.waterBalance > 0 ? 'red' : 'green'} sub={'Credit limit ' + pkr(x.creditLimit)} />
+        <Stat label="19L bottles with customer" value={dep?.bottles ?? '…'} />
+        <Stat label="Deposit needed" value={dep ? pkr(dep.needed) : '…'} sub={dep ? 'Paid ' + pkr(dep.paid) : ''} />
+        <Stat label="Deposit balance" value={dep ? depositText(dep.due) : '…'} color={dep?.due > 0 ? 'red' : 'green'} />
+      </SimpleGrid>
+      <Tabs defaultValue="water">
+        <Tabs.List><Tabs.Tab value="water">Water statement</Tabs.Tab><Tabs.Tab value="bottles">Bottles</Tabs.Tab><Tabs.Tab value="deposit">Deposit</Tabs.Tab><Tabs.Tab value="prices">Prices</Tabs.Tab><Tabs.Tab value="log">Status history</Tabs.Tab></Tabs.List>
+        <Tabs.Panel value="water" pt="md">
+          {st.data && <Card>
+            <Group justify="space-between" mb="xs"><Text fw={600}>Closing balance {waterText(st.data.closing)}</Text><Button size="xs" variant="default" onClick={() => downloadCsv(x.number + '-water', st.data.rows.map((r: any) => ({ date: r.postingDate, ref: r.ref, type: r.type, note: r.note ?? '', debit: r.debit, credit: r.credit, balance: r.balance })))}>Export CSV</Button></Group>
+            <Table striped><Table.Thead><Table.Tr><Table.Th>Date</Table.Th><Table.Th>Ref</Table.Th><Table.Th>Details</Table.Th><Table.Th ta="right">Charged</Table.Th><Table.Th ta="right">Paid / credit</Table.Th><Table.Th ta="right">Balance</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>{st.data.rows.map((r: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(r.postingDate)}</Table.Td><Table.Td>{r.ref}</Table.Td><Table.Td>{r.type} · {r.note} <Text span size="xs" c="dimmed">({r.by}, {timeLabel(r.createdAt)})</Text></Table.Td><Table.Td ta="right">{r.debit ? pkr(r.debit) : ''}</Table.Td><Table.Td ta="right">{r.credit ? pkr(r.credit) : ''}</Table.Td><Table.Td ta="right">{signed(r.balance)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+            {!st.data.rows.length && <Empty>No entries yet.</Empty>}
+          </Card>}
+        </Tabs.Panel>
+        <Tabs.Panel value="bottles" pt="md">
+          <Card><Text size="sm" c="dimmed" mb="xs">Every bottle entry, newest first. Lines with 0 are full-for-empty swaps (the customer app hides them).</Text>
+            <Table striped><Table.Thead><Table.Tr><Table.Th>Date</Table.Th><Table.Th>What</Table.Th><Table.Th>Status</Table.Th><Table.Th ta="right">Change</Table.Th><Table.Th ta="right">With customer</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>{(dep?.rows ?? []).filter((r: any) => r.kind !== 'deposit-money').map((r: any, i: number) => <Table.Tr key={i} c={r.bottlesChange ? undefined : 'dimmed'}><Table.Td>{dateLabel(r.date)}</Table.Td><Table.Td>{r.kind}{r.note ? ' · ' + r.note : ''}</Table.Td><Table.Td>{r.status === 'PENDING' ? <StatusBadge color="orange">Waiting for approval ({Math.abs(r.recordedQty)})</StatusBadge> : r.status === 'REJECTED' ? <StatusBadge color="gray">Not accepted</StatusBadge> : ''}</Table.Td><Table.Td ta="right" fw={700} c={r.bottlesChange > 0 ? 'red' : r.bottlesChange < 0 ? 'green' : 'dimmed'}>{r.bottlesChange > 0 ? '+' : ''}{r.bottlesChange}</Table.Td><Table.Td ta="right">{r.bottles}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+          </Card>
+        </Tabs.Panel>
+        <Tabs.Panel value="deposit" pt="md">
+          <Card><Text size="sm" c="dimmed" mb="xs">Entries that changed the deposit needed or moved deposit money, newest first.</Text>
+            <Table striped><Table.Thead><Table.Tr><Table.Th>Date</Table.Th><Table.Th>What</Table.Th><Table.Th ta="right">Needed +/−</Table.Th><Table.Th ta="right">Paid / refunded</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>{(dep?.rows ?? []).filter((r: any) => r.depositNeededChange || r.depositPaidChange).map((r: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(r.date)}</Table.Td><Table.Td>{r.kind === 'deposit-money' ? `${r.ref} · ${r.type === 'balMove' ? 'Balance move' : r.type}` : `${Math.abs(r.bottlesChange)} bottle${Math.abs(r.bottlesChange) === 1 ? '' : 's'} ${r.bottlesChange > 0 ? 'more with customer' : 'back'}`}</Table.Td><Table.Td ta="right">{r.depositNeededChange ? (r.depositNeededChange > 0 ? '+' : '−') + pkr(r.depositNeededChange).slice(4) : '—'}</Table.Td><Table.Td ta="right">{r.depositPaidChange ? (r.depositPaidChange > 0 ? 'Paid ' : 'Refunded/moved ') + pkr(r.depositPaidChange) : '—'}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+          </Card>
+        </Tabs.Panel>
+        <Tabs.Panel value="prices" pt="md">
+          <Card><Text fw={600} mb="xs">Current prices</Text>
+            <Group>{Object.entries(pr.data?.current ?? {}).map(([k, v]: any) => <StatusBadge key={k} color="teal">{k}: {pkr(v)}</StatusBadge>)}</Group>
+            <Table mt="md"><Table.Thead><Table.Tr><Table.Th>Effective from</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Price</Table.Th><Table.Th>Reason</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>{(pr.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{h.productId}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td><Table.Td>{h.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+          </Card>
+        </Tabs.Panel>
+        <Tabs.Panel value="log" pt="md"><Card><Table><Table.Tbody>{(x.statusLog ?? []).map((l: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(l.at)} {timeLabel(l.at)}</Table.Td><Table.Td>{l.to}</Table.Td><Table.Td>{l.by}</Table.Td><Table.Td>{l.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table></Card></Tabs.Panel>
+      </Tabs>
+      {moving && <MoveBalance customer={x} onClose={() => { setMoving(false); refresh(); }} />}
+      {pricing && <PriceChange id={id!} current={pr.data?.current ?? {}} onClose={() => { setPricing(false); refresh(); }} />}
+    </Page>
+  );
+}
+
+function PriceChange({ id, current, onClose }: { id: string; current: Record<string, number>; onClose: () => void }) {
+  const [prices, setPrices] = useState<Record<string, number>>(current);
+  const [from, setFrom] = useState(todayPk());
+  const [reason, setReason] = useState('');
+  return (
+    <Modal opened onClose={onClose} title="Change this customer's prices" size="lg">
+      <Stack>
+        <SimpleGrid cols={{ base: 2, sm: 3 }}>{Object.entries(prices).map(([k, v]) => <NumberInput key={k} label={k === 'DEP' ? 'Deposit / bottle' : k} value={v} min={0} onChange={(n) => setPrices({ ...prices, [k]: Number(n) || 0 })} />)}</SimpleGrid>
+        <Group grow><TextInput type="date" label="Effective from" value={from} onChange={(e) => setFrom(e.currentTarget.value)} /><TextInput label="Reason" value={reason} onChange={(e) => setReason(e.currentTarget.value)} /></Group>
+        <Text size="xs" c="dimmed">Bottles already with the customer keep the deposit rate of the day they went out.</Text>
+        <Group><Button onClick={async () => { const changed = Object.fromEntries(Object.entries(prices).filter(([k, v]) => current[k] !== v)); if (!Object.keys(changed).length) return onClose(); try { await post(`/customers/${id}/prices`, { effectiveFrom: from, prices: changed, reason }); ok('Prices saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
+      </Stack>
+    </Modal>
+  );
+}

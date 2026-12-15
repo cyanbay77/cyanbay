@@ -224,6 +224,10 @@ describe('Phase 2: deliveries, bottles, deposits, handovers', () => {
   });
 
   it('admin can close the day once returns are decided and no-QR sales allocated', async () => {
+    const left = await http.post('/day-close').set(auth(tok.admin)).send({ date: today }).expect(400);
+    expect(left.body.message).toMatch(/not delivered/);
+    const route = await http.get('/rider/route').set(auth(tok.admin)).expect(200);
+    for (const s of route.body.stops.filter((x: any) => x.status === 'pending')) await http.post('/visits').set(auth(tok.admin)).send({ customerId: s.customer.id, code: 'not-needed' }).expect(201);
     await http.post('/day-close').set(auth(tok.admin)).send({ date: today }).expect(201);
     // rider entries are now locked
     await http.post('/deliveries').set(auth(tok.rider)).send({ customerId: id.cust, cash: 10 }).expect(423);

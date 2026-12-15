@@ -60,7 +60,8 @@ class _HandoverScreenState extends State<HandoverScreen> {
           Text('Free to hand over: ${pkr(summary['cashFree'] ?? 0)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            value: to,
+            key: ValueKey(receivers.length),
+            initialValue: to,
             decoration: const InputDecoration(labelText: 'To'),
             items: [for (final r in receivers) DropdownMenuItem(value: r['id'] as String, child: Text('${r['name']} (${r['role'] == 'OWNER' ? 'Owner' : 'Admin'})'))],
             onChanged: (v) => setState(() => to = v),

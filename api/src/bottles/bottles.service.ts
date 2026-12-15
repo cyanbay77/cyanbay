@@ -95,15 +95,16 @@ export class BottlesService {
     const m = await this.prisma.bottleMove.findUnique({ where: { id: moveId } });
     if (!m) throw new NotFoundException('Return not found.');
     const max = Math.abs(m.qty);
-    const n = qty == null ? max : Math.max(0, Math.min(max, Math.floor(qty)));
     const nowW = await this.walk(m.customerId, this.prisma, { moveId, approvedQty: 0, depositRelease: null });
+    // by default accept what was recorded, but never more bottles than the customer has
+    const n = qty == null ? Math.min(max, Math.max(0, nowW.bottles)) : Math.max(0, Math.min(max, Math.floor(qty)));
     const defW = await this.walk(m.customerId, this.prisma, { moveId, approvedQty: n, depositRelease: null });
     const carry = nowW.needed - defW.needed;
     const amt = amount == null ? carry : amount;
     const paid = (await this.summary(m.customerId)).paid;
     const water = await this.ledger.balance('ar:' + m.customerId);
     const afterNeeded = defW.needed + (carry - amt);
-    return { moveId, max, qty: n, carries: carry, amount: amt, water,
+    return { moveId, max, maxAcceptable: Math.min(max, Math.max(0, nowW.bottles)), qty: n, carries: carry, amount: amt, water,
       now: { bottles: nowW.bottles, needed: nowW.needed, paid, due: nowW.needed - paid },
       after: { bottles: defW.bottles, needed: afterNeeded, paid, due: afterNeeded - paid } };
   }

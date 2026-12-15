@@ -1,0 +1,108 @@
+import { Navigate, Route, Routes, NavLink as RLink, useLocation } from 'react-router-dom';
+import { AppShell, Badge, Burger, Center, Group, Loader, NavLink, Text, Button, SegmentedControl } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
+import { useQuery } from '@tanstack/react-query';
+import { useAuth, Me } from './auth';
+import { api } from './api';
+import { roleName } from './format';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import Approvals from './pages/Approvals';
+import Customers from './pages/Customers';
+import CustomerDetail from './pages/CustomerDetail';
+import Ledgers from './pages/Ledgers';
+import Handovers from './pages/Handovers';
+import Today from './pages/Today';
+import DayClose from './pages/DayClose';
+import Setup from './pages/Setup';
+import Bank from './pages/Bank';
+import Audit from './pages/Audit';
+import { Counter, Rentals, RepCash } from './pages/Rep';
+import { useNavigate } from 'react-router-dom';
+
+type Item = { to: string; label: string; roles: Me['role'][]; badge?: 'approvals' };
+const NAV: Item[] = [
+  { to: '/', label: 'Dashboard', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
+  { to: '/today', label: "Today's activity", roles: ['OWNER', 'ADMIN'] },
+  { to: '/approvals', label: 'Approvals', roles: ['OWNER', 'ADMIN'], badge: 'approvals' },
+  { to: '/customers', label: 'Customers', roles: ['OWNER', 'ADMIN'] },
+  { to: '/ledgers', label: 'Ledgers', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
+  { to: '/handovers', label: 'Handovers', roles: ['OWNER', 'ADMIN'] },
+  { to: '/bank', label: 'JazzCash & bank', roles: ['OWNER', 'ACCOUNTANT'] },
+  { to: '/day-close', label: 'Day close', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
+  { to: '/setup', label: 'Setup', roles: ['OWNER'] },
+  { to: '/audit', label: 'Audit trail', roles: ['OWNER'] },
+];
+
+export default function App() {
+  const { me, loading } = useAuth();
+  if (loading) return <Center mih="100vh"><Loader /></Center>;
+  if (!me) return <Login />;
+  if (me.role === 'RIDER') return <Center mih="100vh" p="md"><Text>Riders use the rider app on their phone.</Text></Center>;
+  if (me.role === 'BRANCH_REP') return <RepShell />;
+  return <BackOffice me={me} />;
+}
+
+function BackOffice({ me }: { me: Me }) {
+  const [opened, { toggle, close }] = useDisclosure();
+  const { signOut } = useAuth();
+  const loc = useLocation();
+  const dash = useQuery({ queryKey: ['dashboard'], queryFn: () => api('/dashboard'), enabled: me.role !== 'ACCOUNTANT', refetchInterval: 60_000 });
+  const items = NAV.filter((n) => n.roles.includes(me.role));
+  return (
+    <AppShell header={{ height: 56 }} navbar={{ width: 230, breakpoint: 'sm', collapsed: { mobile: !opened } }} padding="md">
+      <AppShell.Header>
+        <Group h="100%" px="md" justify="space-between">
+          <Group><Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" /><Text fw={700} c="teal.8">Cyan Bay</Text></Group>
+          <Group gap="xs"><Text size="sm">{me.name} · {roleName[me.role]}</Text><Button size="xs" variant="default" onClick={signOut}>Sign out</Button></Group>
+        </Group>
+      </AppShell.Header>
+      <AppShell.Navbar p="xs">
+        {items.map((n) => (
+          <NavLink key={n.to} component={RLink} to={n.to} label={n.label} onClick={close}
+            active={n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to)}
+            rightSection={n.badge && dash.data?.approvals?.total ? <Badge size="sm" color="red">{dash.data.approvals.total}</Badge> : null} />
+        ))}
+      </AppShell.Navbar>
+      <AppShell.Main>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/today" element={<Today />} />
+          <Route path="/approvals" element={<Approvals />} />
+          <Route path="/customers" element={<Customers />} />
+          <Route path="/customers/:id" element={<CustomerDetail />} />
+          <Route path="/ledgers" element={<Ledgers />} />
+          <Route path="/handovers" element={<Handovers />} />
+          <Route path="/bank" element={<Bank />} />
+          <Route path="/day-close" element={<DayClose />} />
+          <Route path="/setup" element={<Setup />} />
+          <Route path="/audit" element={<Audit />} />
+          <Route path="*" element={<Navigate to="/" />} />
+        </Routes>
+      </AppShell.Main>
+    </AppShell>
+  );
+}
+
+/** Branch rep: phone layout with a tab bar. */
+function RepShell() {
+  const { me, signOut } = useAuth();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const tabs = [{ value: '/', label: 'Counter' }, { value: '/rentals', label: 'Rentals' }, { value: '/cash', label: 'Cash' }, { value: '/day-close', label: 'Close' }];
+  return (
+    <div style={{ maxWidth: 480, margin: '0 auto', padding: 12, paddingBottom: 80 }}>
+      <Group justify="space-between" mb="sm"><div><Text fw={700} c="teal.8">Cyan Bay · {me!.branch?.name}</Text><Text size="xs" c="dimmed">{me!.name}</Text></div><Button size="xs" variant="default" onClick={signOut}>Sign out</Button></Group>
+      <Routes>
+        <Route path="/" element={<Counter />} />
+        <Route path="/rentals" element={<Rentals />} />
+        <Route path="/cash" element={<RepCash />} />
+        <Route path="/day-close" element={<DayClose />} />
+        <Route path="*" element={<Navigate to="/" />} />
+      </Routes>
+      <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: 'white', borderTop: '1px solid #DCE7EA', padding: 8 }}>
+        <div style={{ maxWidth: 480, margin: '0 auto' }}><SegmentedControl fullWidth value={tabs.find((t) => t.value === loc.pathname)?.value ?? '/'} onChange={(v) => nav(v)} data={tabs} /></div>
+      </div>
+    </div>
+  );
+}

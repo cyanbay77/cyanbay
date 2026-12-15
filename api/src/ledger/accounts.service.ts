@@ -12,6 +12,7 @@ export const SYSTEM_ACCOUNTS: { code: string; name: string; type: AccountType }[
   { code: 'rev:open', name: 'Water sales: open water', type: 'REVENUE' },
   { code: 'rev:offday', name: 'Off-day delivery charges', type: 'REVENUE' },
   { code: 'rev:store', name: 'Store sales', type: 'REVENUE' },
+  { code: 'rev:other', name: 'Other income', type: 'REVENUE' },
   { code: 'exp:fuel', name: 'Fuel', type: 'EXPENSE' },
   { code: 'exp:salaries', name: 'Salaries', type: 'EXPENSE' },
   { code: 'exp:utilities', name: 'Utilities', type: 'EXPENSE' },

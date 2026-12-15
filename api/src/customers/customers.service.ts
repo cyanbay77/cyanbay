@@ -35,7 +35,7 @@ export class CustomersService {
       this.prisma.customer.findMany({ where, include: { area: true }, orderBy: { number: 'asc' }, take: Math.min(q.take ?? 50, 500), skip: q.skip ?? 0 }),
     ]);
     const out = [];
-    for (const c of rows) out.push({ id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, area: c.area ? { id: c.area.id, name: c.area.name } : null, creditLimit: c.creditLimit, balance: await this.ledger.balance('ar:' + c.id) });
+    for (const c of rows) out.push({ id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, joinedOn: fromDbDate(c.joinedOn), addedVia: c.addedVia, area: c.area ? { id: c.area.id, name: c.area.name } : null, creditLimit: c.creditLimit, balance: await this.ledger.balance('ar:' + c.id) });
     return { total, rows: out };
   }
 

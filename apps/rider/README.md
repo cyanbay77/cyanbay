@@ -6,15 +6,14 @@ confirmation, see the bill and how the cash was split (water bill â†’ deposit â†
 approval, not delivered with a reason, no-QR sale (name and mobile optional), hand cash to the admin or owner, and work
 without signal: entries are saved on the phone with a unique id and sent automatically later.
 
-> **Status: written but not yet compiled.** The build environment could not download Flutter or its packages.
-> Run the steps below once; fix any small compile issue the analyzer reports.
+> **Status:** checked with Flutter 3.50 (`flutter analyze`: no errors or warnings; `flutter test`: passing).
+> Not yet built into an APK or tried on a phone (the build environment has no Android SDK).
 
 ## First-time setup
 
 ```bash
 cd apps/rider
-flutter create . --platforms=android --org pk.cyanbay --project-name cyanbay_rider   # adds the android/ folder
-flutter pub get
+flutter pub get        # the android/ folder is included
 ```
 
 Add to `android/app/src/main/AndroidManifest.xml` (inside `<manifest>`):

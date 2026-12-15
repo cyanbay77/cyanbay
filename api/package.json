@@ -16,7 +16,8 @@
     "test:e2e": "jest --runInBand test",
     "pretest:e2e": "prisma generate",
     "prebuild": "prisma generate",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:demo": "ts-node --transpile-only prisma/demo.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

@@ -28,6 +28,12 @@ import { HandoversService } from './handovers/handovers.service';
 import { HandoversController } from './handovers/handovers.controller';
 import { OffDayService } from './offday/offday.service';
 import { OffDayController } from './offday/offday.controller';
+import { BalanceMovesService } from './money/balance-moves.service';
+import { MoneyService } from './money/money.service';
+import { MoneyController } from './money/money.controller';
+import { BranchService } from './branch/branch.service';
+import { BranchController } from './branch/branch.controller';
+import { DashboardController } from './dashboard/dashboard.controller';
 
 @Controller()
 class HealthController {
@@ -38,9 +44,9 @@ class HealthController {
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
-  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController],
+  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController],
   providers: [
-    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService,
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: DbErrorsFilter },
   ],

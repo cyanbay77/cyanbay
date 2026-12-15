@@ -1,0 +1,24 @@
+name: Web and rider app
+on:
+  push: { paths: ["web/**", "apps/**", ".github/workflows/apps.yml"] }
+  pull_request: { paths: ["web/**", "apps/**"] }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - run: npm run build
+  rider:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/rider } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
