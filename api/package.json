@@ -14,7 +14,7 @@
     "test": "jest --runInBand",
     "lint": "tsc --noEmit",
     "test:e2e": "jest --runInBand test",
-    "pretest:e2e": "prisma generate && bash test/setup-db.sh",
+    "pretest:e2e": "prisma generate",
     "prebuild": "prisma generate",
     "postinstall": "prisma generate"
   },

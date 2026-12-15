@@ -16,6 +16,7 @@ class CreateCustomerDto {
 }
 class ApproveDto {
   @IsString() areaId: string;
+  @IsOptional() @IsInt() @Min(0) openingBottles?: number;
   @IsOptional() @IsObject() prices?: Record<string, number>;
   @IsOptional() @IsInt() @Min(0) creditLimit?: number;
   @IsOptional() @IsInt() @Min(0) overpayLimit?: number;

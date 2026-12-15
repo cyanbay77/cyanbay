@@ -46,9 +46,22 @@ export class DayCloseController {
     if (d.date > todayPk()) throw new BadRequestException('You cannot close a future day.');
     const open = await this.prisma.dayClose.findFirst({ where: { role, date: toDbDate(d.date), reopenedAt: null } });
     if (open) throw new BadRequestException('Already closed.');
+    if (role === 'admin') {
+      // the admin can't close while bottle returns wait for approval or no-QR sales are unallocated
+      const returns = await this.prisma.bottleMove.count({ where: { status: 'PENDING', postingDate: { lte: toDbDate(d.date) } } });
+      if (returns) throw new BadRequestException(`${returns} bottle return${returns > 1 ? 's need' : ' needs'} owner or admin approval before the day can close.`);
+      const noqr = (await this.prisma.transaction.findMany({ where: { type: 'noqrSale', postingDate: { lte: toDbDate(d.date) } } })).filter((t: any) => !t.data?.allocatedTo).length;
+      if (noqr) throw new BadRequestException(`${noqr} no-QR sale${noqr > 1 ? 's are' : ' is'} not allocated to a customer yet.`);
+    }
     const c = await this.prisma.$transaction(async (db) => {
       const c = await db.dayClose.create({ data: { role, date: toDbDate(d.date), closedById: a.id, counts: (d.counts ?? {}) as any } });
       await this.audit.log(a, 'Day closed', `${role} · ${d.date}`, null, d.counts ?? {}, db);
+      if (role === 'admin') {
+        // customers are alerted about missed deliveries only once the admin closes the day
+        await db.visit.updateMany({ where: { date: toDbDate(d.date), notifiedAt: null, code: { in: ['not-home', 'not-needed'] } }, data: { notifiedAt: new Date() } });
+        const missed = await db.visit.findMany({ where: { date: toDbDate(d.date), offDayBookingId: { not: null } } });
+        for (const v of missed) await db.offDayBooking.updateMany({ where: { id: v.offDayBookingId!, status: 'BOOKED' }, data: { status: 'NOT_DELIVERED' } });
+      }
       return c;
     });
     return { role, date: fromDbDate(c.date), closedAt: c.closedAt };

@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import '../api/api_client.dart';
+import '../config.dart';
+import '../data/outbox.dart';
+import '../format.dart';
+import '../widgets/common.dart';
+import '../widgets/counter.dart';
+
+/// Best-effort location pin for the entry (never blocks saving).
+Future<Map<String, double>?> currentPin() async {
+  try {
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+    if (p == LocationPermission.denied || p == LocationPermission.deniedForever) return null;
+    final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)));
+    return {'lat': pos.latitude, 'lng': pos.longitude};
+  } catch (_) {
+    return null;
+  }
+}
+
+/// One customer: deliver (19L, 13L), take empties back, take cash, or mark not delivered.
+class StopScreen extends StatefulWidget {
+  final Map<String, dynamic> customer;
+  final Map<String, dynamic>? stop;
+  const StopScreen({super.key, required this.customer, this.stop});
+  @override
+  State<StopScreen> createState() => _StopScreenState();
+}
+
+class _StopScreenState extends State<StopScreen> {
+  late Map<String, dynamic> c = widget.customer;
+  int r19 = 0, r13 = 0, empties = 0;
+  final cash = TextEditingController();
+  bool busy = false;
+
+  Map<String, dynamic>? get offDay => widget.stop?['offDay'] == null ? null : Map<String, dynamic>.from(widget.stop!['offDay']);
+  Map<String, dynamic> get prices => c['prices'] == null ? {} : Map<String, dynamic>.from(c['prices']);
+  bool get deactivated => c['status'] == 'DEACTIVATED';
+
+  @override
+  void initState() {
+    super.initState();
+    if (offDay != null) r19 = (offDay!['qty'] as num).toInt();
+    // fresh balances and prices (if there is signal)
+    Api.i.get('/customers/by-number/${c['number']}').then((v) { if (mounted) setState(() => c = Map<String, dynamic>.from(v)); }).catchError((_) {});
+  }
+
+  int? get bill {
+    if (prices.isEmpty) return null;
+    final p19 = (prices['R19'] ?? 0) as num, p13 = (prices['R13'] ?? 0) as num, off = (prices['OFF'] ?? 0) as num;
+    return (r19 * p19 + r13 * p13 + (offDay != null ? r19 * off : 0)).round();
+  }
+
+  Future<void> save() async {
+    final cashN = int.tryParse(cash.text.replaceAll(',', '').trim()) ?? 0;
+    if (r19 + r13 == 0 && empties == 0 && cashN == 0) { toast(context, 'Enter the bottles given, the empties back or the cash received.'); return; }
+    if (deactivated && r19 + r13 > 0) { toast(context, 'Deactivated customer: only payments and bottle returns.'); return; }
+    final parts = [if (r19 > 0) '$r19 × 19L', if (r13 > 0) '$r13 × 13L', if (empties > 0) '$empties empties back', if (cashN > 0) 'cash ${pkr(cashN)}'];
+    final b = bill;
+    final note = [
+      parts.join(' · '),
+      if (b != null && b > 0) 'Bill ${pkr(b)}',
+      if (empties > r19) '${empties - r19} more empties than filled: the owner or admin approves the return first.',
+    ].join('\n');
+    if (!await confirm(context, 'Save for ${c['name']}?', note, ok: 'Save')) return;
+    setState(() => busy = true);
+    final pin = await currentPin();
+    final body = <String, dynamic>{
+      'customerId': c['id'],
+      'items': [if (r19 > 0) {'productId': 'R19', 'qty': r19}, if (r13 > 0) {'productId': 'R13', 'qty': r13}],
+      'empties19': empties,
+      'cash': cashN,
+      if (offDay != null && r19 > 0) 'offDayBookingId': offDay!['id'],
+      if (pin != null) 'pin': pin,
+    };
+    try {
+      final r = await Outbox.i.submit('/deliveries', body, '${c['name']} · ${parts.join(' · ')}');
+      if (!mounted) return;
+      if (r == null) {
+        await showDialog(context: context, builder: (d) => AlertDialog(title: const Text('Saved on the phone'), content: const Text('No signal. It will be sent automatically.'), actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))]));
+      } else {
+        final s = r['split'] == null ? null : Map<String, dynamic>.from(r['split']);
+        await showDialog(context: context, builder: (d) => AlertDialog(
+          title: Text('Saved · ${r['ref'] ?? ''}'),
+          content: Text([
+            if ((r['bill'] ?? 0) > 0) 'Bill ${pkr(r['bill'])}',
+            if (s != null && cashN > 0) 'Cash ${pkr(cashN)}: water ${pkr(s['water'])}, deposit ${pkr(s['deposit'])}, advance ${pkr(s['advance'])}',
+            if ((r['emptiesWaitingApproval'] ?? 0) > 0) '${r['emptiesWaitingApproval']} extra empties sent for approval',
+            if (r['waterBalance'] != null) 'Water balance now: ${waterText(r['waterBalance'])}',
+            if (r['overCreditLimit'] == true) 'Over the credit limit.',
+          ].join('\n')),
+          actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ));
+      }
+      if (mounted) Navigator.pop(context);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> notDelivered() async {
+    const reasons = {'not-home': 'Customer not at home', 'not-needed': 'Customer did not need water today', 'credit-limit': 'Balance over the credit limit', 'other': 'Other (write the reason)'};
+    final code = await showModalBottomSheet<String>(context: context, showDragHandle: true, builder: (c) => ListView(shrinkWrap: true, children: [
+      for (final e in reasons.entries) ListTile(title: Text(e.value), onTap: () => Navigator.pop(c, e.key)),
+    ]));
+    if (code == null || !mounted) return;
+    String? text;
+    if (code == 'other') {
+      final t = TextEditingController();
+      text = await showDialog<String>(context: context, builder: (d) => AlertDialog(title: const Text('Reason'), content: TextField(controller: t, autofocus: true), actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Back')), FilledButton(onPressed: () => Navigator.pop(d, t.text), child: const Text('Save'))]));
+      if (text == null || text.trim().length < 3) return;
+    }
+    try {
+      await Outbox.i.submit('/visits', {'customerId': c['id'], 'code': code, if (text != null) 'reason': text, if (offDay != null) 'offDayBookingId': offDay!['id']}, '${c['name']} · not delivered');
+      if (mounted) Navigator.pop(context);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = bill;
+    return Scaffold(
+      appBar: AppBar(title: Text('${c['name']}')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('${c['number']} · ${c['phone'] ?? ''}', style: const TextStyle(color: Color(CB.muted))),
+        if ((c['address'] ?? '').toString().isNotEmpty) Text(c['address']),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          Pill(waterText(c['waterBalance'] ?? 0), Color((c['waterBalance'] ?? 0) > 0 ? CB.red : CB.green)),
+          Pill('${c['bottles'] ?? 0} bottles', const Color(CB.teal)),
+          Pill(depositText(c['depositDue'] ?? 0), Color((c['depositDue'] ?? 0) > 0 ? CB.red : CB.green)),
+          if (offDay != null) Pill('Off-day booking ${offDay!['ref']} · ${offDay!['qty']} × 19L', const Color(CB.purple)),
+          if (deactivated) const Pill('Deactivated: payments and returns only', Color(CB.red)),
+        ]),
+        const Divider(height: 32),
+        if (!deactivated) ...[
+          Counter(label: '19L filled given', value: r19, onChanged: (v) => setState(() => r19 = v)),
+          Counter(label: '13L filled given', value: r13, onChanged: (v) => setState(() => r13 = v)),
+        ],
+        Counter(label: '19L empties taken back', value: empties, onChanged: (v) => setState(() => empties = v)),
+        if (empties > r19) Text('${empties - r19} more empties than filled: these wait for owner or admin approval.', style: const TextStyle(color: Color(CB.amber))),
+        const SizedBox(height: 12),
+        TextField(controller: cash, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Cash received (PKR)'), onSubmitted: (_) => save()),
+        const SizedBox(height: 8),
+        if (b != null && b > 0) Text('Bill today: ${pkr(b)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const Text('Cash goes to the water bill first, then the deposit, then an advance.', style: TextStyle(color: Color(CB.muted), fontSize: 12)),
+        const SizedBox(height: 16),
+        FilledButton(onPressed: busy ? null : save, child: Text(busy ? 'Saving…' : 'Save')),
+        const SizedBox(height: 8),
+        if (widget.stop != null && widget.stop!['status'] == 'pending') OutlinedButton(onPressed: busy ? null : notDelivered, style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), child: const Text('Not delivered')),
+      ]),
+    );
+  }
+}

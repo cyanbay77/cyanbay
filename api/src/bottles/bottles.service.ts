@@ -1,0 +1,133 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Db, PrismaService } from '../common/prisma.service';
+import { Actor } from '../common/auth.types';
+import { fromDbDate, toDbDate } from '../common/dates';
+import { AuditService } from '../audit/audit.service';
+import { PricingService } from '../setup/pricing.service';
+import { LedgerService } from '../ledger/ledger.service';
+
+type Move = { id: string; postingDate: Date; createdAt: Date; kind: string; qty: number; approvedQty: number | null; depositRelease: number | null; status: string; transactionId: string | null; note: string | null };
+
+/** How many bottles a move changes for the customer: pending and rejected returns change nothing until decided. */
+export function effectiveQty(m: Pick<Move, 'qty' | 'approvedQty' | 'status'>): number {
+  if (m.status !== 'POSTED') return 0;
+  return m.approvedQty != null ? -Math.abs(m.approvedQty) : m.qty;
+}
+
+/**
+ * Bottles with a customer and the deposit they need.
+ * Each bottle carries the customer's deposit rate (product DEP) of the day it went out; a bottle back releases the newest first,
+ * so a rate change never reprices bottles already out. An approved return may post a different deposit amount than the bottles
+ * carried (the owner/admin's choice); the difference stays in "deposit needed" until the owner adjusts it.
+ */
+@Injectable()
+export class BottlesService {
+  constructor(private prisma: PrismaService, private pricing: PricingService, private ledger: LedgerService, private audit: AuditService) {}
+
+  async moves(customerId: string, db: Db = this.prisma): Promise<Move[]> {
+    return db.bottleMove.findMany({ where: { customerId }, orderBy: [{ postingDate: 'asc' }, { createdAt: 'asc' }] }) as any;
+  }
+
+  /** Walks the moves. `simulate` replaces one move's outcome (used to preview a decision). */
+  async walk(customerId: string, db: Db = this.prisma, simulate?: { moveId: string; approvedQty: number; depositRelease: number | null }) {
+    const moves = await this.moves(customerId, db);
+    const rateCache: Record<string, number> = {};
+    const rate = async (d: Date) => { const k = fromDbDate(d)!; if (rateCache[k] == null) rateCache[k] = (await this.pricing.customerPrices(customerId, k, db)).DEP ?? 0; return rateCache[k]; };
+    const stack: { q: number; r: number }[] = [];
+    let extra = 0, bottles = 0;
+    const need = () => stack.reduce((s, x) => s + x.q * x.r, 0) + extra;
+    const steps: { move: Move; change: number; bottles: number; needBefore: number; needAfter: number }[] = [];
+    for (const m0 of moves) {
+      const m = simulate && simulate.moveId === m0.id ? { ...m0, status: simulate.approvedQty > 0 ? 'POSTED' : 'REJECTED', approvedQty: simulate.approvedQty, depositRelease: simulate.depositRelease } : m0;
+      const n = effectiveQty(m), before = need();
+      if (n > 0) stack.push({ q: n, r: await rate(m.postingDate) });
+      if (n < 0) { let k = -n; while (k > 0 && stack.length) { const top = stack[stack.length - 1]; const t = Math.min(k, top.q); top.q -= t; k -= t; if (!top.q) stack.pop(); } }
+      if (n < 0 && m.depositRelease != null) extra += (before - need()) - m.depositRelease; // released by the bottles vs posted by the decision
+      bottles += n;
+      steps.push({ move: m0, change: n, bottles, needBefore: before, needAfter: need() });
+    }
+    return { bottles, needed: need(), steps };
+  }
+
+  /** Deposit paid = credits on the customer's deposit account (it is a liability: Cyan Bay holds the money). */
+  async paid(customerId: string) {
+    return -(await this.ledger.balance('dep:' + customerId));
+  }
+
+  async summary(customerId: string, db: Db = this.prisma) {
+    const w = await this.walk(customerId, db);
+    const dep = await db.account.findUnique({ where: { code: 'dep:' + customerId } });
+    const agg = dep ? await db.transactionLine.aggregate({ where: { accountId: dep.id }, _sum: { debit: true, credit: true } }) : null;
+    const paid = agg ? (agg._sum.credit ?? 0) - (agg._sum.debit ?? 0) : 0;
+    return { bottles: w.bottles, needed: w.needed, paid, due: w.needed - paid }; // due < 0: refundable
+  }
+
+  /** Bottles and deposit statement: only lines that changed the bottles or the deposit (a full-for-empty swap is left out for customers). */
+  async statement(actor: Actor, customerId: string) {
+    if (actor.kind === 'customer' && actor.id !== customerId) throw new ForbiddenException();
+    const c = await this.prisma.customer.findUnique({ where: { id: customerId } });
+    if (!c) throw new NotFoundException('Customer not found.');
+    const w = await this.walk(customerId);
+    const dep = await this.prisma.account.findUnique({ where: { code: 'dep:' + customerId } });
+    const lines = dep ? await this.prisma.transactionLine.findMany({ where: { accountId: dep.id }, include: { transaction: true } }) : [];
+    const staff = actor.kind === 'staff';
+    const rows: any[] = [];
+    for (const s of w.steps) {
+      const m = s.move;
+      if (!staff && m.status !== 'POSTED') continue;
+      if (!staff && s.change === 0) continue;
+      rows.push({ at: m.createdAt, date: fromDbDate(m.postingDate), kind: m.kind, status: m.status, bottlesChange: s.change, recordedQty: m.qty, bottles: s.bottles, depositNeededChange: s.needAfter - s.needBefore, note: m.note, moveId: m.id, transactionId: m.transactionId });
+    }
+    for (const l of lines) rows.push({ at: l.transaction.createdAt, date: fromDbDate(l.postingDate), kind: 'deposit-money', ref: l.transaction.ref, type: l.transaction.type, depositPaidChange: l.credit - l.debit, transactionId: l.transactionId });
+    rows.sort((a, b) => (a.date + a.at.toISOString()).localeCompare(b.date + b.at.toISOString()));
+    const s = await this.summary(customerId);
+    return { ...s, rows: rows.reverse() };
+  }
+
+  // -------------------------------------------------------------- returns waiting for approval
+
+  async pendingReturns(upTo?: string) {
+    return this.prisma.bottleMove.findMany({ where: { status: 'PENDING', postingDate: upTo ? { lte: toDbDate(upTo) } : undefined }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
+  }
+
+  /** Preview: balances now and after accepting `qty` bottles with a deposit amount (default = what those bottles carry). */
+  async preview(moveId: string, qty?: number, amount?: number | null) {
+    const m = await this.prisma.bottleMove.findUnique({ where: { id: moveId } });
+    if (!m) throw new NotFoundException('Return not found.');
+    const max = Math.abs(m.qty);
+    const n = qty == null ? max : Math.max(0, Math.min(max, Math.floor(qty)));
+    const nowW = await this.walk(m.customerId, this.prisma, { moveId, approvedQty: 0, depositRelease: null });
+    const defW = await this.walk(m.customerId, this.prisma, { moveId, approvedQty: n, depositRelease: null });
+    const carry = nowW.needed - defW.needed;
+    const amt = amount == null ? carry : amount;
+    const paid = (await this.summary(m.customerId)).paid;
+    const water = await this.ledger.balance('ar:' + m.customerId);
+    const afterNeeded = defW.needed + (carry - amt);
+    return { moveId, max, qty: n, carries: carry, amount: amt, water,
+      now: { bottles: nowW.bottles, needed: nowW.needed, paid, due: nowW.needed - paid },
+      after: { bottles: defW.bottles, needed: afterNeeded, paid, due: afterNeeded - paid } };
+  }
+
+  /** Owner or admin decides (or, until the day is closed, re-decides) a return. Posts the approved amount as is. */
+  async decide(actor: Actor, moveId: string, qty: number, amount: number | null | undefined, reason?: string) {
+    const m = await this.prisma.bottleMove.findUnique({ where: { id: moveId }, include: { customer: true } });
+    if (!m || m.qty >= 0) throw new NotFoundException('Return not found.');
+    const max = Math.abs(m.qty);
+    if (!Number.isInteger(qty) || qty < 0 || qty > max) throw new BadRequestException(`Enter 0 to ${max} bottles.`);
+    const p = await this.preview(moveId, qty, amount ?? null);
+    if (amount != null && (!Number.isInteger(amount) || amount < 0)) throw new BadRequestException('Enter the deposit amount in whole rupees (0 or more).');
+    if (p.after.bottles < 0) throw new BadRequestException(`Only ${p.now.bottles} bottles are with the customer. Accept at most ${p.now.bottles}.`);
+    const changed = qty < max || (amount != null && amount !== p.carries);
+    const why = String(reason || '').trim();
+    if (changed && why.length < 5) throw new BadRequestException('Write the reason (a few words) for changing the bottles or the amount.');
+    const editing = m.status !== 'PENDING';
+    await this.prisma.$transaction(async (db) => {
+      await db.bottleMove.update({ where: { id: moveId }, data: {
+        status: qty > 0 ? 'POSTED' : 'REJECTED', approvedQty: qty, depositRelease: qty > 0 && amount != null && amount !== p.carries ? amount : null,
+        decidedAt: new Date(), decidedById: actor.id, decidedReason: why || null } });
+      await this.audit.log(actor, (editing ? 'Bottle return changed · ' : '') + (qty > 0 ? 'Bottle return approved' : 'Bottle return rejected'),
+        `${m.customer.number} · ${m.customer.name} · ${m.customer.phone} · ${qty} of ${max} bottles · deposit PKR ${qty > 0 ? p.amount : 0}`, why || null, { carries: p.carries }, db);
+    });
+    return { status: qty > 0 ? 'POSTED' : 'REJECTED', ...(await this.preview(moveId, qty, amount ?? null)) };
+  }
+}

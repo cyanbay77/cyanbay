@@ -8,8 +8,8 @@
 //   * reference numbers (TX-000001, CB-000101) come from database sequences
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   moduleFormat        = "cjs"
   importFileExtension = ""
 }
@@ -177,15 +177,19 @@ model Customer {
   approvedById    String?        @map("approved_by_id") @db.Uuid
   addedById       String?        @map("added_by_id") @db.Uuid
   addedVia        String         @default("staff") @map("added_via") // staff | app
+  openingBottles  Int            @default(0) @map("opening_bottles") // 19L bottles already with the customer when set up
   passwordHash    String?        @map("password_hash")
   mustSetPassword Boolean        @default(true) @map("must_set_password")
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  area      ServiceArea?        @relation(fields: [areaId], references: [id])
-  prices    CustomerPrice[]
-  statusLog CustomerStatusLog[]
-  accounts  Account[]
+  area           ServiceArea?        @relation(fields: [areaId], references: [id])
+  prices         CustomerPrice[]
+  statusLog      CustomerStatusLog[]
+  accounts       Account[]
+  bottleMoves    BottleMove[]
+  offDayBookings OffDayBooking[]
+  visits         Visit[]
 
   @@index([areaId])
   @@map("customers")
@@ -365,4 +369,118 @@ model RefreshToken {
 
   @@index([subjectType, subjectId])
   @@map("refresh_tokens")
+}
+
+// ------------------------------------------------------------------ bottles and deposits (Phase 2)
+
+enum MoveStatus {
+  POSTED // counts for the customer
+  PENDING // more empties back than filled given: waits for the owner or admin
+  REJECTED // not accepted (nothing counts)
+}
+
+// Cyan Bay 19L bottles at a customer's place. qty > 0: bottles left with the customer (filled given, rented);
+// qty < 0: bottles back (empties, returns). The deposit needed is worked out from these moves, bottle by bottle,
+// each bottle at the deposit rate of the day it went out; a bottle back releases the newest one first.
+model BottleMove {
+  id             String     @id @default(uuid()) @db.Uuid
+  customerId     String     @map("customer_id") @db.Uuid
+  transactionId  String?    @map("transaction_id") @db.Uuid
+  postingDate    DateTime   @map("posting_date") @db.Date
+  kind           String // opening | delivery | empties | rental | return | adjust
+  qty            Int // as recorded; for a return waiting for approval this is negative (bottles back)
+  approvedQty    Int?       @map("approved_qty") // bottles accepted by the owner or admin (returns)
+  depositRelease Int?       @map("deposit_release") // deposit amount approved on a return (null = what the bottles carry)
+  status         MoveStatus @default(POSTED)
+  note           String?
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById    String?    @map("created_by_id") @db.Uuid
+  decidedAt      DateTime?  @map("decided_at") @db.Timestamptz(3)
+  decidedById    String?    @map("decided_by_id") @db.Uuid
+  decidedReason  String?    @map("decided_reason")
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, postingDate])
+  @@index([status])
+  @@map("bottle_moves")
+}
+
+// ------------------------------------------------------------------ off-day deliveries (booked in the customer app)
+
+enum OffDayStatus {
+  BOOKED
+  DELIVERED
+  NOT_DELIVERED
+  CANCELLED
+}
+
+model OffDayBooking {
+  id           String       @id @default(uuid()) @db.Uuid
+  ref          String       @unique @default(dbgenerated("('OFF-'::text || lpad((nextval('offday_ref_seq'::regclass))::text, 5, '0'::text))"))
+  customerId   String       @map("customer_id") @db.Uuid
+  forDate      DateTime     @map("for_date") @db.Date
+  qty          Int
+  unitPrice    Int          @map("unit_price") // 19L delivery price + off-day charge, at booking
+  amount       Int
+  status       OffDayStatus @default(BOOKED)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  cancelledAt  DateTime?    @map("cancelled_at") @db.Timestamptz(3)
+  cancelledBy  String?      @map("cancelled_by") // customer | staff name
+  cancelReason String?      @map("cancel_reason")
+  deliveryTxId String?      @map("delivery_tx_id") @db.Uuid
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([forDate, status])
+  @@index([customerId])
+  @@map("offday_bookings")
+}
+
+// a planned stop that was not delivered, with the reason (customer is alerted when the admin closes the day)
+model Visit {
+  id              String    @id @default(uuid()) @db.Uuid
+  customerId      String    @map("customer_id") @db.Uuid
+  byId            String?   @map("by_id") @db.Uuid
+  date            DateTime  @db.Date
+  code            String // not-home | not-needed | credit-limit | other
+  reason          String
+  offDayBookingId String?   @map("offday_booking_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  notifiedAt      DateTime? @map("notified_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([date])
+  @@map("visits")
+}
+
+// ------------------------------------------------------------------ handovers (cash from one person to another)
+
+enum HandoverStatus {
+  OPEN
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+model Handover {
+  id            String         @id @default(uuid()) @db.Uuid
+  ref           String         @unique @default(dbgenerated("('HO-'::text || lpad((nextval('handover_ref_seq'::regclass))::text, 6, '0'::text))"))
+  fromUserId    String         @map("from_user_id") @db.Uuid
+  toUserId      String         @map("to_user_id") @db.Uuid
+  amount        Int
+  note          String?
+  status        HandoverStatus @default(OPEN)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt     DateTime?      @map("settled_at") @db.Timestamptz(3)
+  settledById   String?        @map("settled_by_id") @db.Uuid
+  reason        String?
+  transactionId String?        @map("transaction_id") @db.Uuid
+  clientId      String?        @unique @map("client_id")
+
+  @@index([status])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@map("handovers")
 }

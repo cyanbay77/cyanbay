@@ -10,7 +10,7 @@ export class LedgerService {
 
   /** Who may read which ledger: owner everything; admin not the Master branch; accountant JazzCash and bank; others their own cash. */
   async canRead(actor: Actor, code: string): Promise<boolean> {
-    if (actor.kind === 'customer') return code === 'ar:' + actor.id;
+    if (actor.kind === 'customer') return code === 'ar:' + actor.id || code === 'dep:' + actor.id;
     if (actor.role === 'OWNER') return true;
     const acc = await this.prisma.account.findUnique({ where: { code }, include: { user: true } });
     if (!acc) return false;
@@ -53,7 +53,7 @@ export class LedgerService {
   async listAccounts(actor: Actor) {
     const rows = await this.prisma.$queryRaw<{ code: string; name: string; type: string; balance: bigint }[]>`
       SELECT b.code, b.name, b.type::text AS type, b.balance FROM account_balances b JOIN accounts a ON a.id = b.account_id
-      WHERE a.active AND b.code NOT LIKE 'ar:%' ORDER BY b.code`;
+      WHERE a.active AND b.code NOT LIKE 'ar:%' AND b.code NOT LIKE 'dep:%' ORDER BY b.code`;
     const out = [];
     for (const r of rows) if (actor.role === 'OWNER' || (await this.canRead(actor, r.code))) out.push({ code: r.code, name: r.name, type: r.type, balance: Number(r.balance) });
     return out;

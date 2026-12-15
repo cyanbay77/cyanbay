@@ -4,7 +4,7 @@ import { Db, PrismaService } from '../common/prisma.service';
 
 /** Fixed company accounts created by the seed and looked up by code. */
 export const SYSTEM_ACCOUNTS: { code: string; name: string; type: AccountType }[] = [
-  { code: 'deposits', name: 'Customer bottle deposits', type: 'LIABILITY' },
+  { code: 'noqr', name: 'No-QR collections waiting to be allocated', type: 'LIABILITY' },
   { code: 'jazz', name: 'JazzCash', type: 'ASSET' },
   { code: 'bank', name: 'Bank', type: 'ASSET' },
   { code: 'equity', name: 'Owner equity', type: 'EQUITY' },
@@ -34,8 +34,9 @@ export class AccountsService {
     return db.account.upsert({ where: { code: 'cash:' + user.id }, update: { name: 'Cash with ' + user.name }, create: { code: 'cash:' + user.id, name: 'Cash with ' + user.name, type: 'ASSET', userId: user.id, branchId: user.branchId ?? null } });
   }
 
-  /** A customer's water account (positive = customer owes). */
-  ensureCustomerAccount(c: { id: string; name: string; number: string }, db: Db = this.prisma) {
+  /** A customer's water account (positive = customer owes) and deposit account (credit = deposit paid, refundable). */
+  async ensureCustomerAccount(c: { id: string; name: string; number: string }, db: Db = this.prisma) {
+    await db.account.upsert({ where: { code: 'dep:' + c.id }, update: { name: 'Deposit · ' + c.name + ' · ' + c.number }, create: { code: 'dep:' + c.id, name: 'Deposit · ' + c.name + ' · ' + c.number, type: 'LIABILITY', customerId: c.id } });
     return db.account.upsert({ where: { code: 'ar:' + c.id }, update: { name: c.name + ' · ' + c.number }, create: { code: 'ar:' + c.id, name: c.name + ' · ' + c.number, type: 'ASSET', customerId: c.id } });
   }
 

@@ -10,7 +10,7 @@ import { AccountsService } from '../ledger/accounts.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { PricingService } from '../setup/pricing.service';
 
-export interface ApproveInput { areaId: string; prices?: Record<string, number>; creditLimit?: number; overpayLimit?: number; commercial?: boolean; payStyle?: string }
+export interface ApproveInput { openingBottles?: number; areaId: string; prices?: Record<string, number>; creditLimit?: number; overpayLimit?: number; commercial?: boolean; payStyle?: string }
 
 @Injectable()
 export class CustomersService {
@@ -95,9 +95,12 @@ export class CustomersService {
     const today = todayPk();
     return this.prisma.$transaction(async (db) => {
       await this.copyAreaPrices(db, actor, c.id, d.areaId, today, d.prices || {});
+      const ob = d.openingBottles ?? 0;
+      if (!Number.isInteger(ob) || ob < 0) throw new BadRequestException('Bottles already with the customer must be 0 or more.');
+      if (ob > 0) await db.bottleMove.create({ data: { customerId: c.id, postingDate: toDbDate(today), kind: 'opening', qty: ob, createdById: actor.id, note: ob + ' × 19L with the customer when the account opened' } });
       return this.setStatus(db, actor, c, 'ACTIVE', null, 'Customer approved', {
         area: { connect: { id: d.areaId } }, creditLimit: d.creditLimit ?? c.creditLimit, overpayLimit: d.overpayLimit ?? c.overpayLimit,
-        commercial: d.commercial ?? c.commercial, payStyle: d.payStyle ?? c.payStyle, approvedOn: toDbDate(today), approvedById: actor.id,
+        commercial: d.commercial ?? c.commercial, payStyle: d.payStyle ?? c.payStyle, approvedOn: toDbDate(today), approvedById: actor.id, openingBottles: d.openingBottles ?? 0,
       });
     });
   }

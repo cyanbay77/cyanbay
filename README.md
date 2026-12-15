@@ -4,17 +4,17 @@ Water refill and delivery system for Cyan Bay (Pakistan).
 
 | Part | Folder | Stack | Status |
 |---|---|---|---|
-| API and database | `api/` | Node.js, NestJS, Prisma, PostgreSQL | **Phase 1 done** |
+| API and database | `api/` | Node.js, NestJS, Prisma, PostgreSQL | **Phases 1–2 done** |
 | Management web app (owner, admin, accountant, branch rep) | `web/` | React, TypeScript | Phase 3 |
 | Customer app (Play Store) | `apps/customer/` | Flutter, Android | Phase 4 |
-| Rider app (Play Store) | `apps/rider/` | Flutter, Android | Phase 2 |
+| Rider app (Play Store) | `apps/rider/` | Flutter, Android | **Phase 2 written, not yet compiled** |
 
 The clickable prototype of every screen is the reference for what each part must do.
 
 ## Build plan
 
 1. **Foundation (done):** database, Prisma schema and migrations, login (mobile + password, SMS codes), roles, staff users, branches, service areas, products, prices with effective dates, customers (sign-up, approval, rejection, deactivation, own prices), double-entry ledger, statements, day close and owner reopen, audit log.
-2. Rider app and deliveries: routes, sales with QR, no-QR sales, empties, payments with the default split (water bill, then deposit, then advance), bottles and deposits, offline queue, handovers.
+2. **Rider app and deliveries (done):** route (planned + off-day), QR lookup, deliveries/payments/empties with the default split (water bill, then deposit, then advance), bottles and deposits (each bottle keeps the deposit rate of the day it went out; returns release the newest first), more-empties-than-filled returns waiting for owner/admin approval (bottles and deposit amount, editable until the day closes), no-QR sales and allocation, not-delivered reasons, cash handovers, off-day bookings (customer side API), admin day-close checks. Rider app in Flutter with an offline queue.
 3. Management web app: approvals (customers, bottle returns, balance moves, no-QR allocation), ledgers, handovers, day close checks, Today's activity, map.
 4. Customer app: home (total to pay, off-day bookings, alerts, banners), statements (cash, bottles, deposit, points), store, profile.
 5. Reports and month-end: P&L, cash flow, litres sold, segments, exports.

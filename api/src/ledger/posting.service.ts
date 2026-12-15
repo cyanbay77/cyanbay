@@ -21,6 +21,7 @@ export interface PostInput {
   status?: TxStatus;             // PENDING entries carry no lines until approved
   clientId?: string | null;      // idempotency key from the phone
   lockRole?: string;             // defaults from who posts it
+  allowNoLines?: boolean;        // a record with no money (e.g. empties only)
 }
 
 /**
@@ -37,9 +38,9 @@ export class PostingService {
     if (!isIsoDate(input.postingDate)) throw new BadRequestException('Posting date must be YYYY-MM-DD.');
     const pending = input.status && input.status !== 'POSTED';
     if (!pending) {
-      if (!input.lines?.length) throw new BadRequestException('An entry needs at least two lines.');
+      if (!input.lines?.length && !input.allowNoLines) throw new BadRequestException('An entry needs at least two lines.');
       let dr = 0, cr = 0;
-      for (const l of input.lines) {
+      for (const l of input.lines || []) {
         const d = l.debit ?? 0, c = l.credit ?? 0;
         if (!Number.isInteger(d) || !Number.isInteger(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) throw new BadRequestException('Each line is either a debit or a credit, in whole rupees.');
         dr += d; cr += c;
@@ -63,7 +64,7 @@ export class PostingService {
         lockRole: input.lockRole ?? lockRoleFor(actor), branchId: input.branchId ?? actor.branchId ?? null, customerId: input.customerId ?? null,
         status: input.status ?? 'POSTED', amount: input.amount ?? null, method: input.method ?? null, note: input.note ?? null,
         data: (input.data ?? {}) as Prisma.InputJsonValue, clientId: input.clientId ?? null,
-        lines: input.status && input.status !== 'POSTED' ? undefined : { create: input.lines.map((l) => ({ accountId: accIds[l.account], debit: l.debit ?? 0, credit: l.credit ?? 0, postingDate: toDbDate(input.postingDate) })) },
+        lines: (input.status && input.status !== 'POSTED') || !input.lines?.length ? undefined : { create: input.lines.map((l) => ({ accountId: accIds[l.account], debit: l.debit ?? 0, credit: l.credit ?? 0, postingDate: toDbDate(input.postingDate) })) },
       },
       include: { lines: true },
     });

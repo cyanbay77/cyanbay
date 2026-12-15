@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { resetDb } from './reset-db';
 import { configure } from '../src/main';
 import { SmsService, ConsoleSmsProvider } from '../src/sms/sms.service';
 import { PrismaService } from '../src/common/prisma.service';
@@ -30,6 +31,7 @@ describe('Phase 1: foundation', () => {
   let adminId = '', riderId = '', custId = '';
 
   beforeAll(async () => {
+    resetDb();
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = configure(mod.createNestApplication());
     await app.init();

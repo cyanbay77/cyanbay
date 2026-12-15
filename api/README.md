@@ -14,7 +14,11 @@ NestJS + Prisma 7 (PostgreSQL adapter) + PostgreSQL. See the main README for set
 | `src/setup` | Branches, service areas, products, area and counter prices with effective dates |
 | `src/customers` | Customers: add, approve with own prices, reject, review again, deactivate, prices, statement; `/me` for the customer app |
 | `src/ledger` | Chart of accounts, the posting service (the only way money enters the books), ledgers and balances, owner journal |
-| `src/day-close` | Close, status, owner reopen |
+| `src/deliveries` | Rider route, QR lookup, deliveries / payments / empties with the default split, no-QR sales and allocation, not-delivered visits, rider summary |
+| `src/bottles` | Bottles with each customer, deposit needed (rate of the day each bottle went out, newest released first), bottles & deposit statement, return approvals |
+| `src/handovers` | Cash handovers (in transit until the receiver accepts) |
+| `src/offday` | Off-day bookings (customer app) and staff cancellation |
+| `src/day-close` | Close (admin: blocked while returns wait or no-QR sales are unallocated; alerts customers about missed deliveries), status, owner reopen |
 | `src/audit` | Audit log |
 | `src/sms` | SMS providers: console (development) and Eocean |
 | `src/common` | Auth guard and roles, Pakistan dates, phone numbers, database error handling |
