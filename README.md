@@ -69,6 +69,6 @@ GitHub Actions runs the type check, checks that the migrations match the Prisma 
 
 ## Notes for developers
 
-- The two migrations were written by hand (Prisma's migration engine could not be downloaded in the build environment). Run `npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --shadow-database-url <url>` once to confirm there is no difference; CI does this on every push.
+- The two migrations were written by hand (Prisma's migration engine could not be downloaded in the build environment). Run `SHADOW_DATABASE_URL=<empty scratch database> npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code` to confirm there is no difference (Prisma 7 reads the shadow database from `prisma.config.ts`, and it must not be the main database); CI does this on every push.
 - New schema changes: edit `prisma/schema.prisma`, then `npm run db:migrate:dev -- --name <change>`.
 - Database rules (triggers, views) live in SQL migrations, next to the Prisma ones.

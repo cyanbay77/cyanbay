@@ -173,7 +173,7 @@ model Customer {
   pinLat          Decimal?       @map("pin_lat") @db.Decimal(9, 6)
   pinLng          Decimal?       @map("pin_lng") @db.Decimal(9, 6)
   pinSource       String?        @map("pin_source")
-  joinedOn        DateTime       @default(dbgenerated("(now() AT TIME ZONE 'Asia/Karachi'::text)::date")) @map("joined_on") @db.Date
+  joinedOn        DateTime       @default(dbgenerated("((now() AT TIME ZONE 'Asia/Karachi'::text))::date")) @map("joined_on") @db.Date
   approvedOn      DateTime?      @map("approved_on") @db.Date
   approvedById    String?        @map("approved_by_id") @db.Uuid
   addedById       String?        @map("added_by_id") @db.Uuid

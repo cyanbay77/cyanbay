@@ -16,12 +16,15 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://cyanbay:cyanbay@localhost:5432/cyanbay_test
       DATABASE_URL: postgresql://cyanbay:cyanbay@localhost:5432/cyanbay_test
+      SHADOW_DATABASE_URL: postgresql://cyanbay:cyanbay@localhost:5432/cyanbay_shadow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: api/package-lock.json }
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: Create the shadow database
+        run: PGPASSWORD=cyanbay psql -h localhost -U cyanbay -d cyanbay_test -c 'CREATE DATABASE cyanbay_shadow'
       - name: Migrations match the Prisma schema
-        run: npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code --shadow-database-url "$DATABASE_URL" || (echo "Schema and migrations differ" && exit 1)
+        run: npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code || (echo "Schema and migrations differ" && exit 1)
       - run: npm run test:e2e
