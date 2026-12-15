@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Group, SegmentedControl, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Button, Group, SegmentedControl, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { pkr, timeLabel, todayPk, waterText } from '../format';
@@ -15,7 +16,7 @@ export default function Today() {
   const stops = (data?.stops ?? []).filter((s: any) => (status === 'all' || s.status === status) && (kind === 'all' || s.kind === kind) && (!q || (s.customer.name + s.customer.number + (s.customer.phone ?? '')).toLowerCase().includes(q.toLowerCase())));
   const all = data?.stops ?? [];
   return (
-    <Page title="Today's activity" actions={<TextInput type="date" value={date} onChange={(e) => setDate(e.currentTarget.value)} />}>
+    <Page title="Today's activity" actions={<Group><Button component={Link} to={`/map?date=${date}`} variant="default">Show on map</Button><TextInput type="date" value={date} onChange={(e) => setDate(e.currentTarget.value)} /></Group>}>
       <SimpleGrid cols={{ base: 2, sm: 4 }}>
         <Card><Text c="dimmed" size="sm">Stops</Text><Text fw={700} fz={22}>{all.length}</Text></Card>
         <Card><Text c="dimmed" size="sm">Pending</Text><Text fw={700} fz={22} c="red">{all.filter((s: any) => s.status === 'pending').length}</Text></Card>

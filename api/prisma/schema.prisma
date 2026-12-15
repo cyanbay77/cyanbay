@@ -65,6 +65,7 @@ model Branch {
   areas    ServiceArea[]
   prices   BranchPrice[]
   accounts Account[]
+  meterReadings MeterReading[]
 
   @@map("branches")
 }
@@ -532,6 +533,7 @@ model PointsEntry {
   note       String?
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   createdBy  String?   @map("created_by")
+  expiryNotifiedAt DateTime? @map("expiry_notified_at") @db.Timestamptz(3) // "points expire soon" alert sent (earn batches)
 
   customer Customer @relation(fields: [customerId], references: [id])
 
@@ -638,4 +640,33 @@ model Complaint {
 
   @@index([status])
   @@map("complaints")
+}
+
+// Phase 5: reports
+
+/// Water meter reading at a branch (information only: compared with litres sold, never posted).
+model MeterReading {
+  id        String   @id @default(uuid()) @db.Uuid
+  branchId  String   @map("branch_id")
+  date      DateTime @db.Date
+  reading   Int // litres on the meter
+  note      String?
+  byId      String?  @map("by_id") @db.Uuid
+  by        String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  @@unique([branchId, date])
+  @@map("meter_readings")
+}
+
+/// Owner settings that are not prices (e.g. customer segment thresholds).
+model AppSetting {
+  key         String   @id
+  value       Json
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+
+  @@map("app_settings")
 }

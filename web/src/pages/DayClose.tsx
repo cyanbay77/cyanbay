@@ -1,3 +1,4 @@
+import { RepMeter } from './Rep';
 import { useState } from 'react';
 import { Alert, Button, Group, NumberInput, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +27,7 @@ export default function DayClose() {
   }, false);
   return (
     <Page title="Day close">
+      {me!.role === 'BRANCH_REP' && <RepMeter />}
       <Card>
         <Group justify="space-between"><Text fw={600}>{dateLabel(today)} · {me!.name}</Text>{mine?.closed ? <StatusBadge color="green">Closed {timeLabel(mine.closedAt)}</StatusBadge> : <StatusBadge color="orange">Still open</StatusBadge>}</Group>
         {mine?.reopenReason && <Text size="sm" c="orange">Reopened by the owner: {mine.reopenReason}</Text>}

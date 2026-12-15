@@ -18,6 +18,8 @@ import Setup from './pages/Setup';
 import Bank from './pages/Bank';
 import Audit from './pages/Audit';
 import Store from './pages/Store';
+import Reports from './pages/Reports';
+import MapPage from './pages/MapPage';
 import { Counter, Rentals, RepCash } from './pages/Rep';
 import { useNavigate } from 'react-router-dom';
 
@@ -28,6 +30,8 @@ const NAV: Item[] = [
   { to: '/approvals', label: 'Approvals', roles: ['OWNER', 'ADMIN'], badge: 'approvals' },
   { to: '/customers', label: 'Customers', roles: ['OWNER', 'ADMIN'] },
   { to: '/store', label: 'Store orders', roles: ['OWNER', 'ADMIN'], badge: 'store' },
+  { to: '/map', label: 'Map', roles: ['OWNER', 'ADMIN'] },
+  { to: '/reports', label: 'Reports', roles: ['OWNER', 'ADMIN'] },
   { to: '/ledgers', label: 'Ledgers', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/handovers', label: 'Handovers', roles: ['OWNER', 'ADMIN'] },
   { to: '/bank', label: 'JazzCash & bank', roles: ['OWNER', 'ACCOUNTANT'] },
@@ -80,6 +84,9 @@ function BackOffice({ me }: { me: Me }) {
           <Route path="/setup" element={<Setup />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="/store" element={<Store />} />
+          <Route path="/map" element={<MapPage />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/reports/:tab" element={<Reports />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </AppShell.Main>

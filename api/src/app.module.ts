@@ -39,6 +39,8 @@ import { LoyaltyService } from './loyalty/loyalty.service';
 import { StoreService } from './store/store.service';
 import { CustAppService } from './custapp/custapp.service';
 import { CustAppController, CustAppAdminController } from './custapp/custapp.controller';
+import { ReportsService } from './reports/reports.service';
+import { ReportsController } from './reports/reports.controller';
 
 @Controller()
 class HealthController {
@@ -49,9 +51,9 @@ class HealthController {
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
-  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController, CustAppController, CustAppAdminController],
+  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController, CustAppController, CustAppAdminController, ReportsController],
   providers: [
-    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, NotifyService, LoyaltyService, StoreService, CustAppService,
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, NotifyService, LoyaltyService, StoreService, CustAppService, ReportsService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: DbErrorsFilter },
   ],

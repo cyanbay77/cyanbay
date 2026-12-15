@@ -26,6 +26,7 @@ NestJS + Prisma 7 (PostgreSQL adapter) + PostgreSQL. See the main README for set
 | `src/loyalty` | Points earned per bottle (rules with effective dates), 12-month expiry (oldest used first), owner adjustments |
 | `src/store` | Store items, customer orders (cash or points), cancel window, delivery posts the sale |
 | `src/custapp` | Customer app home, alerts, banners, payment notices (accountant confirms), complaints |
+| `src/reports` | Water sold, meter check and readings, P&L, cash flow, branches, service areas, customer balances, segments (rules in `app_settings`), month-end checklist, trial balance, map |
 | `src/audit` | Audit log |
 | `src/sms` | SMS providers: console (development) and Eocean |
 | `src/common` | Auth guard and roles, Pakistan dates, phone numbers, database error handling |

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
@@ -13,8 +13,27 @@ const addMonths = (iso: string, m: number) => { const d = new Date(iso + 'T00:00
  * Each batch expires 12 months after it was earned; spending uses the oldest batch first.
  */
 @Injectable()
-export class LoyaltyService {
+export class LoyaltyService implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
   constructor(private prisma: PrismaService, private audit: AuditService, private notify: NotifyService) {}
+
+  onModuleInit() { if (process.env.NODE_ENV !== 'test') this.timer = setInterval(() => this.notifyExpiring().catch((e) => new Logger('Points').warn(e?.message)), 3_600_000); }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
+  /** Alerts each customer once, a month ahead, about points that will expire (checked every hour). */
+  async notifyExpiring(asOf = todayPk()) {
+    const limit = toDbDate(addMonths(asOf, 1));
+    const due = await this.prisma.pointsEntry.findMany({ where: { pts: { gt: 0 }, expiryNotifiedAt: null, expiresOn: { gte: toDbDate(asOf), lte: limit } } });
+    let sent = 0;
+    for (const customerId of [...new Set(due.map((d) => d.customerId))]) {
+      const w = await this.walk(customerId, asOf);
+      await this.prisma.$transaction(async (db) => {
+        if (w.expiringSoon > 0) { await this.notify.notify(customerId, 'points', `${w.expiringSoon} loyalty points expire on ${new Date(w.expiringOn + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}. Use them in the Store before then.`, db); sent++; }
+        await db.pointsEntry.updateMany({ where: { id: { in: due.filter((d) => d.customerId === customerId).map((d) => d.id) } }, data: { expiryNotifiedAt: new Date() } });
+      });
+    }
+    return { sent };
+  }
 
   async rateOn(date: string, db: Db = this.prisma) {
     const r = await db.loyaltyRule.findFirst({ where: { effectiveFrom: { lte: toDbDate(date) } }, orderBy: { effectiveFrom: 'desc' } });

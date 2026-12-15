@@ -101,3 +101,24 @@ export function RepCash() {
     </Stack>
   );
 }
+
+/** Branch rep: today's meter reading (information only; the owner sees it against litres sold). */
+export function RepMeter() {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const branchId = me!.branch?.id;
+  const list = useQuery({ queryKey: ['meter', branchId], queryFn: () => api<any[]>('/reports/meter'), enabled: !!branchId });
+  const [reading, setReading] = useState<number | ''>('');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+  const mine = (list.data ?? []).find((r) => r.date === today);
+  const last = (list.data ?? []).find((r) => r.date < today);
+  if (!branchId) return null;
+  return (
+    <Card><Stack gap="xs">
+      <Text fw={600}>Meter reading</Text>
+      {mine ? <Text size="sm">Today: <b>{mine.reading.toLocaleString('en-US')} L</b> (by {mine.by}). Save again to correct it.</Text> : <Text size="sm" c="dimmed">Read the meter before you close.{last ? ` Last: ${last.reading.toLocaleString('en-US')} L.` : ''}</Text>}
+      <Group align="flex-end"><NumberInput label="Meter (litres)" value={reading} min={0} thousandSeparator="," onChange={(v) => setReading(v === '' ? '' : Number(v))} style={{ flex: 1 }} />
+        <Button disabled={reading === ''} onClick={() => confirmAction('Save meter reading?', `${Number(reading).toLocaleString('en-US')} L`, 'Save', async () => { try { await post('/reports/meter', { branchId, reading }); ok('Meter reading saved.'); setReading(''); qc.invalidateQueries({ queryKey: ['meter'] }); } catch (e) { fail(e); } }, false)}>Save</Button></Group>
+    </Stack></Card>
+  );
+}
