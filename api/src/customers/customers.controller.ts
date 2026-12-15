@@ -1,0 +1,103 @@
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Matches, Min, MinLength } from 'class-validator';
+import { CustomerStatus } from '../generated/prisma/enums';
+import { CurrentActor, CustomerAllowed, Roles } from '../common/decorators';
+import { Actor } from '../common/auth.types';
+import { CustomersService } from './customers.service';
+
+class CreateCustomerDto {
+  @IsString() @MinLength(2) name: string;
+  @IsString() phone: string;
+  @IsString() areaId: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsString() idn?: string;
+  @IsOptional() @IsBoolean() commercial?: boolean;
+}
+class ApproveDto {
+  @IsString() areaId: string;
+  @IsOptional() @IsObject() prices?: Record<string, number>;
+  @IsOptional() @IsInt() @Min(0) creditLimit?: number;
+  @IsOptional() @IsInt() @Min(0) overpayLimit?: number;
+  @IsOptional() @IsBoolean() commercial?: boolean;
+  @IsOptional() @IsString() payStyle?: string;
+}
+class ReasonDto { @IsString() @MinLength(5) reason: string; }
+class OptReasonDto { @IsOptional() @IsString() reason?: string; }
+class UpdateCustomerDto {
+  @IsOptional() @IsString() @MinLength(2) name?: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsString() areaId?: string;
+  @IsOptional() @IsString() idn?: string;
+  @IsOptional() @IsInt() @Min(0) creditLimit?: number;
+  @IsOptional() @IsInt() @Min(0) overpayLimit?: number;
+  @IsOptional() @IsBoolean() commercial?: boolean;
+  @IsOptional() @IsString() payStyle?: string;
+  @IsOptional() @IsNumber() pinLat?: number;
+  @IsOptional() @IsNumber() pinLng?: number;
+}
+class PricesDto { @Matches(/^\d{4}-\d{2}-\d{2}$/) effectiveFrom: string; @IsObject() prices: Record<string, number>; @IsString() @MinLength(5) reason: string; }
+
+@ApiTags('customers') @ApiBearerAuth()
+@Controller('customers')
+export class CustomersController {
+  constructor(private customers: CustomersService) {}
+
+  @Get() @Roles('OWNER', 'ADMIN', 'BRANCH_REP', 'RIDER')
+  list(@CurrentActor() a: Actor, @Query('q') q?: string, @Query('status') status?: CustomerStatus, @Query('areaId') areaId?: string, @Query('take') take?: string, @Query('skip') skip?: string) {
+    return this.customers.list(a, { q, status, areaId, take: take ? Number(take) : undefined, skip: skip ? Number(skip) : undefined });
+  }
+
+  @Get(':id') @Roles('OWNER', 'ADMIN', 'BRANCH_REP', 'RIDER')
+  get(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.get(a, id); }
+
+  @Post() @Roles('OWNER', 'ADMIN')
+  create(@CurrentActor() a: Actor, @Body() d: CreateCustomerDto) { return this.customers.create(a, d); }
+
+  @Patch(':id') @Roles('OWNER')
+  update(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: UpdateCustomerDto) { return this.customers.update(a, id, d); }
+
+  @Post(':id/approve') @Roles('OWNER')
+  approve(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: ApproveDto) { return this.customers.approve(a, id, d); }
+
+  @Post(':id/reject') @Roles('OWNER')
+  reject(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: ReasonDto) { return this.customers.reject(a, id, d.reason); }
+
+  @Post(':id/review-again') @Roles('OWNER')
+  reviewAgain(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.reviewAgain(a, id); }
+
+  @Post(':id/request-deactivation') @Roles('OWNER', 'ADMIN')
+  requestDeactivation(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: ReasonDto) { return this.customers.requestDeactivation(a, id, d.reason); }
+
+  @Post(':id/deactivate') @Roles('OWNER')
+  deactivate(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: OptReasonDto) { return this.customers.deactivate(a, id, d.reason ?? null); }
+
+  @Post(':id/keep-active') @Roles('OWNER')
+  keepActive(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.keepActive(a, id); }
+
+  @Post(':id/reactivate') @Roles('OWNER')
+  reactivate(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.reactivate(a, id); }
+
+  @Get(':id/prices') @Roles('OWNER', 'ADMIN')
+  prices(@Param('id') id: string) { return this.customers.priceHistory(id); }
+
+  /** Only the owner changes a customer's prices (with an effective date and reason). */
+  @Post(':id/prices') @Roles('OWNER')
+  setPrices(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: PricesDto) { return this.customers.setPrices(a, id, d.effectiveFrom, d.prices, d.reason); }
+
+  @Get(':id/statement') @Roles('OWNER', 'ADMIN')
+  statement(@CurrentActor() a: Actor, @Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string) { return this.customers.statement(a, id, from, to); }
+}
+
+/** Customer app: the signed-in customer's own data. */
+@ApiTags('customer app') @ApiBearerAuth()
+@Controller('me')
+export class MeController {
+  constructor(private customers: CustomersService) {}
+
+  @Get('account') @CustomerAllowed()
+  account(@CurrentActor() a: Actor) { return this.customers.get(a, a.id); }
+
+  @Get('statement') @CustomerAllowed()
+  statement(@CurrentActor() a: Actor, @Query('from') from?: string, @Query('to') to?: string) { return this.customers.statement(a, a.id, from, to); }
+}

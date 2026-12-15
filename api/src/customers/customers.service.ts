@@ -1,0 +1,176 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { CustomerStatus } from '../generated/prisma/enums';
+import { Prisma } from '../generated/prisma/client';
+import { Db, PrismaService } from '../common/prisma.service';
+import { Actor } from '../common/auth.types';
+import { fromDbDate, todayPk, toDbDate } from '../common/dates';
+import { normalizePhone } from '../common/phone';
+import { AuditService } from '../audit/audit.service';
+import { AccountsService } from '../ledger/accounts.service';
+import { LedgerService } from '../ledger/ledger.service';
+import { PricingService } from '../setup/pricing.service';
+
+export interface ApproveInput { areaId: string; prices?: Record<string, number>; creditLimit?: number; overpayLimit?: number; commercial?: boolean; payStyle?: string }
+
+@Injectable()
+export class CustomersService {
+  constructor(private prisma: PrismaService, private audit: AuditService, private accounts: AccountsService, private pricing: PricingService, private ledger: LedgerService) {}
+
+  label(c: { name: string; number: string; phone: string }) { return `${c.number} · ${c.name} · ${c.phone}`; }
+
+  /** Which customers a staff member may see: owner all; admin all but Master branch; rider his areas; rep search only. */
+  private async scope(actor: Actor): Promise<Prisma.CustomerWhereInput> {
+    if (actor.role === 'OWNER') return {};
+    if (actor.role === 'RIDER') return { area: { riderId: actor.id } };
+    return { OR: [{ areaId: null }, { area: { branch: { isMaster: false } } }] };
+  }
+
+  async list(actor: Actor, q: { q?: string; status?: CustomerStatus; areaId?: string; take?: number; skip?: number }) {
+    const text = String(q.q || '').trim();
+    if (actor.role === 'BRANCH_REP' && text.length < 2) return { total: 0, rows: [] }; // reps find a customer by search (counter)
+    const where: Prisma.CustomerWhereInput = { AND: [await this.scope(actor), q.status ? { status: q.status } : {}, q.areaId ? { areaId: q.areaId } : {},
+      text ? { OR: [{ name: { contains: text, mode: 'insensitive' } }, { number: { contains: text, mode: 'insensitive' } }, { phone: { contains: text.replace(/\D/g, '') || text } }, { idn: { contains: text, mode: 'insensitive' } }] } : {}] };
+    const [total, rows] = await Promise.all([
+      this.prisma.customer.count({ where }),
+      this.prisma.customer.findMany({ where, include: { area: true }, orderBy: { number: 'asc' }, take: Math.min(q.take ?? 50, 500), skip: q.skip ?? 0 }),
+    ]);
+    const out = [];
+    for (const c of rows) out.push({ id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, area: c.area ? { id: c.area.id, name: c.area.name } : null, creditLimit: c.creditLimit, balance: await this.ledger.balance('ar:' + c.id) });
+    return { total, rows: out };
+  }
+
+  async get(actor: Actor, id: string) {
+    const c = await this.prisma.customer.findFirst({ where: { AND: [{ id }, actor.kind === 'customer' ? {} : await this.scope(actor)] }, include: { area: { include: { branch: true } }, statusLog: { orderBy: { at: 'desc' } } } });
+    if (!c || (actor.kind === 'customer' && actor.id !== id)) throw new NotFoundException('Customer not found.');
+    const prices = await this.pricing.customerPrices(c.id);
+    return {
+      id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, commercial: c.commercial,
+      area: c.area ? { id: c.area.id, name: c.area.name, branchId: c.area.branchId, deliveryDays: c.area.deliveryDays } : null,
+      creditLimit: c.creditLimit, overpayLimit: c.overpayLimit, payStyle: c.payStyle, pin: c.pinLat != null ? { lat: Number(c.pinLat), lng: Number(c.pinLng), source: c.pinSource } : null,
+      joinedOn: fromDbDate(c.joinedOn), approvedOn: fromDbDate(c.approvedOn), addedVia: c.addedVia,
+      prices, waterBalance: await this.ledger.balance('ar:' + c.id),
+      statusLog: actor.kind === 'staff' ? c.statusLog.map((s) => ({ from: s.fromStatus, to: s.toStatus, by: s.byName, reason: s.reason, at: s.at })) : undefined,
+    };
+  }
+
+  private async setStatus(db: Db, actor: Actor, c: { id: string; status: CustomerStatus; name: string; number: string; phone: string }, to: CustomerStatus, reason: string | null, action: string, extra: Prisma.CustomerUpdateInput = {}) {
+    const u = await db.customer.update({ where: { id: c.id }, data: { status: to, ...extra } });
+    await db.customerStatusLog.create({ data: { customerId: c.id, fromStatus: c.status, toStatus: to, byId: actor.id, byName: actor.name, reason } });
+    await this.audit.log(actor, action, this.label(c), reason, {}, db);
+    return u;
+  }
+
+  /** Staff adds a customer. The owner's go live at once with the area's prices; others wait for the owner. */
+  async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean }) {
+    const phone = normalizePhone(d.phone);
+    if (await this.prisma.customer.findUnique({ where: { phone } })) throw new ConflictException('This mobile number is already registered.');
+    const area = await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } });
+    if (!area) throw new BadRequestException('Pick the service area.');
+    const owner = actor.role === 'OWNER';
+    return this.prisma.$transaction(async (db) => {
+      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null } });
+      await db.customerStatusLog.create({ data: { customerId: c.id, toStatus: c.status, byId: actor.id, byName: actor.name, reason: owner ? 'Added by the owner' : 'Added, waiting for owner approval' } });
+      await this.accounts.ensureCustomerAccount(c, db);
+      if (owner) await this.copyAreaPrices(db, actor, c.id, area.id, todayPk(), {});
+      await this.audit.log(actor, owner ? 'Customer added' : 'Customer added (waiting for approval)', this.label(c), null, {}, db);
+      return c;
+    });
+  }
+
+  /** Copy the area's prices into the customer's own record, with any owner overrides. */
+  private async copyAreaPrices(db: Db, actor: Actor, customerId: string, areaId: string, from: string, overrides: Record<string, number>) {
+    const base = await this.pricing.areaPrices(areaId, from, db);
+    const all = { ...base, ...overrides };
+    for (const [productId, price] of Object.entries(all)) {
+      if (!Number.isInteger(price) || price < 0) throw new BadRequestException('Prices are whole rupees, 0 or more.');
+      await db.customerPrice.upsert({ where: { customerId_productId_effectiveFrom: { customerId, productId, effectiveFrom: toDbDate(from) } }, update: { price, setById: actor.id }, create: { customerId, productId, price, effectiveFrom: toDbDate(from), setById: actor.id, reason: 'Starting price' } });
+    }
+  }
+
+  async approve(actor: Actor, id: string, d: ApproveInput) {
+    const c = await this.prisma.customer.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException('Customer not found.');
+    if (c.status !== 'PENDING') throw new BadRequestException('Only customers waiting for approval can be approved.');
+    if (!(await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } }))) throw new BadRequestException('Pick the service area.');
+    const today = todayPk();
+    return this.prisma.$transaction(async (db) => {
+      await this.copyAreaPrices(db, actor, c.id, d.areaId, today, d.prices || {});
+      return this.setStatus(db, actor, c, 'ACTIVE', null, 'Customer approved', {
+        area: { connect: { id: d.areaId } }, creditLimit: d.creditLimit ?? c.creditLimit, overpayLimit: d.overpayLimit ?? c.overpayLimit,
+        commercial: d.commercial ?? c.commercial, payStyle: d.payStyle ?? c.payStyle, approvedOn: toDbDate(today), approvedById: actor.id,
+      });
+    });
+  }
+
+  async reject(actor: Actor, id: string, reason: string) {
+    const c = await this.need(id, ['PENDING']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'REJECTED', reason, 'Customer rejected'));
+  }
+
+  /** Owner sends a rejected sign-up back to approval (area, prices, limits are reviewed again). */
+  async reviewAgain(actor: Actor, id: string) {
+    const c = await this.need(id, ['REJECTED']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'PENDING', 'Sent back for approval', 'Rejected customer sent back for approval'));
+  }
+
+  async requestDeactivation(actor: Actor, id: string, reason: string) {
+    const c = await this.need(id, ['ACTIVE']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'DEACTIVATION_REQUESTED', reason, 'Deactivation requested'));
+  }
+
+  async deactivate(actor: Actor, id: string, reason: string | null) {
+    const c = await this.need(id, ['ACTIVE', 'DEACTIVATION_REQUESTED']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'DEACTIVATED', reason, 'Customer deactivated'));
+  }
+
+  async keepActive(actor: Actor, id: string) {
+    const c = await this.need(id, ['DEACTIVATION_REQUESTED']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'ACTIVE', 'Deactivation declined', 'Deactivation declined'));
+  }
+
+  async reactivate(actor: Actor, id: string) {
+    const c = await this.need(id, ['DEACTIVATED']);
+    return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'ACTIVE', 'Reactivated', 'Customer reactivated'));
+  }
+
+  private async need(id: string, allowed: CustomerStatus[]) {
+    const c = await this.prisma.customer.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException('Customer not found.');
+    if (!allowed.includes(c.status)) throw new BadRequestException(`Not possible while the customer is ${c.status.toLowerCase().replace('_', ' ')}.`);
+    return c;
+  }
+
+  async update(actor: Actor, id: string, d: Partial<{ name: string; address: string; areaId: string; idn: string; creditLimit: number; overpayLimit: number; commercial: boolean; payStyle: string; pinLat: number; pinLng: number }>) {
+    const before = await this.prisma.customer.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Customer not found.');
+    if (d.areaId && !(await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } }))) throw new BadRequestException('Unknown service area.');
+    const c = await this.prisma.customer.update({ where: { id }, data: { name: d.name?.trim(), address: d.address, areaId: d.areaId, idn: d.idn, creditLimit: d.creditLimit, overpayLimit: d.overpayLimit, commercial: d.commercial, payStyle: d.payStyle, pinLat: d.pinLat, pinLng: d.pinLng, pinSource: d.pinLat != null ? 'owner' : undefined } });
+    if (d.name) await this.accounts.ensureCustomerAccount(c);
+    await this.audit.log(actor, 'Customer changed', this.label(c), null, d as any);
+    return this.get(actor, id);
+  }
+
+  async setPrices(actor: Actor, id: string, effectiveFrom: string, prices: Record<string, number>, reason: string) {
+    await this.prisma.customer.findUniqueOrThrow({ where: { id } });
+    await this.pricing.checkSet(effectiveFrom, prices);
+    if (String(reason || '').trim().length < 5) throw new BadRequestException('Write the reason (a few words).');
+    await this.prisma.$transaction(async (db) => {
+      for (const [productId, price] of Object.entries(prices)) {
+        await db.customerPrice.upsert({ where: { customerId_productId_effectiveFrom: { customerId: id, productId, effectiveFrom: toDbDate(effectiveFrom) } }, update: { price, setById: actor.id, reason }, create: { customerId: id, productId, price, effectiveFrom: toDbDate(effectiveFrom), setById: actor.id, reason } });
+      }
+      const c = await db.customer.findUniqueOrThrow({ where: { id } });
+      await this.audit.log(actor, 'Customer prices changed', `${this.label(c)} from ${effectiveFrom}`, reason, prices, db);
+    });
+    return this.priceHistory(id);
+  }
+
+  async priceHistory(id: string) {
+    return { current: await this.pricing.customerPrices(id), history: this.pricing.history(await this.prisma.customerPrice.findMany({ where: { customerId: id } })) };
+  }
+
+  /** Water statement (customer account). */
+  statement(actor: Actor, id: string, from?: string, to?: string) {
+    if (actor.kind === 'customer' && actor.id !== id) throw new ForbiddenException();
+    return this.ledger.ledger(actor.kind === 'customer' ? actor : { ...actor, role: actor.role === 'OWNER' ? 'OWNER' : actor.role }, 'ar:' + id, from, to);
+  }
+}

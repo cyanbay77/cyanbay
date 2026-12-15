@@ -1,0 +1,67 @@
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsObject, IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import { PrismaService } from '../common/prisma.service';
+import { CurrentActor, Roles } from '../common/decorators';
+import { Actor, closeRoleFor } from '../common/auth.types';
+import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
+import { AuditService } from '../audit/audit.service';
+
+class CloseDto { @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsOptional() @IsObject() counts?: Record<string, unknown>; }
+class ReopenDto { @IsString() role: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsString() @MinLength(5) reason: string; }
+
+/**
+ * Day close. Each role closes its own day; closing locks every entry with that lock role and posting date
+ * (PostgreSQL refuses changes). Only the owner reopens, with a reason kept in the audit log.
+ * Checks that must pass before closing (reconciliation, approvals, undelivered stops) are added with their features.
+ */
+@ApiTags('day close') @ApiBearerAuth()
+@Controller('day-close')
+export class DayCloseController {
+  constructor(private prisma: PrismaService, private audit: AuditService) {}
+
+  private async roles(): Promise<{ role: string; name: string }[]> {
+    const reps = await this.prisma.user.findMany({ where: { role: 'BRANCH_REP', active: true }, include: { branch: true } });
+    return [{ role: 'owner', name: 'Owner' }, { role: 'admin', name: 'Admin' }, { role: 'accountant', name: 'Accountant' }, ...reps.map((r) => ({ role: 'rep:' + r.id, name: `Branch rep ${r.name}${r.branch ? ' (' + r.branch.name + ')' : ''}` }))];
+  }
+
+  @Get('status') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP')
+  async status(@CurrentActor() a: Actor, @Query('date') date?: string) {
+    const d = date && isIsoDate(date) ? date : todayPk();
+    const mine = closeRoleFor(a);
+    const all = await this.roles();
+    const visible = a.role === 'OWNER' || a.role === 'ADMIN' ? all : all.filter((r) => r.role === mine);
+    const rows = [];
+    for (const r of visible) {
+      const last = await this.prisma.dayClose.findFirst({ where: { role: r.role, date: toDbDate(d) }, orderBy: { closedAt: 'desc' } });
+      rows.push({ role: r.role, name: r.name, closed: !!last && !last.reopenedAt, closedAt: last?.closedAt ?? null, reopenedAt: last?.reopenedAt ?? null, reopenReason: last?.reopenReason ?? null, mine: r.role === mine });
+    }
+    return { date: d, rows };
+  }
+
+  @Post() @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP')
+  async close(@CurrentActor() a: Actor, @Body() d: CloseDto) {
+    const role = closeRoleFor(a);
+    if (!role) throw new ForbiddenException('Riders have no day close.');
+    if (d.date > todayPk()) throw new BadRequestException('You cannot close a future day.');
+    const open = await this.prisma.dayClose.findFirst({ where: { role, date: toDbDate(d.date), reopenedAt: null } });
+    if (open) throw new BadRequestException('Already closed.');
+    const c = await this.prisma.$transaction(async (db) => {
+      const c = await db.dayClose.create({ data: { role, date: toDbDate(d.date), closedById: a.id, counts: (d.counts ?? {}) as any } });
+      await this.audit.log(a, 'Day closed', `${role} · ${d.date}`, null, d.counts ?? {}, db);
+      return c;
+    });
+    return { role, date: fromDbDate(c.date), closedAt: c.closedAt };
+  }
+
+  @Post('reopen') @Roles('OWNER')
+  async reopen(@CurrentActor() a: Actor, @Body() d: ReopenDto) {
+    const c = await this.prisma.dayClose.findFirst({ where: { role: d.role, date: toDbDate(d.date), reopenedAt: null } });
+    if (!c) throw new BadRequestException('That day is not closed.');
+    await this.prisma.$transaction(async (db) => {
+      await db.dayClose.update({ where: { id: c.id }, data: { reopenedAt: new Date(), reopenedById: a.id, reopenReason: d.reason.trim() } });
+      await this.audit.log(a, 'Day reopened', `${d.role} · ${d.date}`, d.reason.trim(), {}, db);
+    });
+    return { ok: true };
+  }
+}

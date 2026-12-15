@@ -1,0 +1,40 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { Public } from './common/decorators';
+import { PrismaService } from './common/prisma.service';
+import { AuthGuard } from './common/auth.guard';
+import { DbErrorsFilter } from './common/db-errors.filter';
+import { SmsService } from './sms/sms.service';
+import { AuditService } from './audit/audit.service';
+import { AuditController } from './audit/audit.controller';
+import { AccountsService } from './ledger/accounts.service';
+import { PostingService } from './ledger/posting.service';
+import { LedgerService } from './ledger/ledger.service';
+import { LedgerController } from './ledger/ledger.controller';
+import { AuthService } from './auth/auth.service';
+import { AuthController } from './auth/auth.controller';
+import { UsersController } from './users/users.controller';
+import { PricingService } from './setup/pricing.service';
+import { SetupController } from './setup/setup.controller';
+import { CustomersService } from './customers/customers.service';
+import { CustomersController, MeController } from './customers/customers.controller';
+import { DayCloseController } from './day-close/day-close.controller';
+
+@Controller()
+class HealthController {
+  constructor(private prisma: PrismaService) {}
+  @Public() @Get('health')
+  async health() { await this.prisma.$queryRaw`SELECT 1`; return { ok: true }; }
+}
+
+@Module({
+  imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
+  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController],
+  providers: [
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService,
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_FILTER, useClass: DbErrorsFilter },
+  ],
+})
+export class AppModule {}

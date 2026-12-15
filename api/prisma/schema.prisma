@@ -1,0 +1,368 @@
+// Cyan Bay — database schema (Phase 1: foundation)
+// PostgreSQL. Money is whole rupees (Int). Dates are Pakistan calendar dates (DATE);
+// timestamps are stored in UTC (timestamptz) and shown in Pakistan time (Asia/Karachi).
+// Rules Prisma cannot express live as SQL in the migrations:
+//   * every transaction's lines must balance (debits = credits)
+//   * entries in a closed day cannot be added, changed or removed
+//   * the audit log can only be added to
+//   * reference numbers (TX-000001, CB-000101) come from database sequences
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ------------------------------------------------------------------ people
+
+enum Role {
+  OWNER
+  ADMIN
+  ACCOUNTANT
+  BRANCH_REP
+  RIDER
+}
+
+model User {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String
+  phone           String   @unique
+  role            Role
+  branchId        String?  @map("branch_id")
+  passwordHash    String?  @map("password_hash")
+  mustSetPassword Boolean  @default(true) @map("must_set_password")
+  signOutCode     String?  @map("sign_out_code") // riders: code the admin gives to end a shift on a lost phone
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch     Branch?       @relation("BranchStaff", fields: [branchId], references: [id])
+  ridesAreas ServiceArea[] @relation("AreaRider")
+  accounts   Account[]
+
+  @@map("users")
+}
+
+// ------------------------------------------------------------------ setup
+
+model Branch {
+  id           String    @id // short code, e.g. MB (Master branch), MC (Model Colony)
+  name         String
+  isMaster     Boolean   @default(false) @map("is_master") // owner-only everywhere
+  hasMeter     Boolean   @default(true) @map("has_meter")
+  meterStart   Int       @default(0) @map("meter_start")
+  meterLossPct Decimal   @default(2) @map("meter_loss_pct") @db.Decimal(5, 2)
+  openedOn     DateTime? @map("opened_on") @db.Date
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  staff    User[]        @relation("BranchStaff")
+  areas    ServiceArea[]
+  prices   BranchPrice[]
+  accounts Account[]
+
+  @@map("branches")
+}
+
+model ServiceArea {
+  id           String   @id // short code, e.g. A, B
+  name         String
+  branchId     String   @map("branch_id")
+  riderId      String?  @map("rider_id") @db.Uuid
+  deliveryDays Int[]    @map("delivery_days") // 0 = Sunday … 6 = Saturday
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  rider     User?       @relation("AreaRider", fields: [riderId], references: [id])
+  prices    AreaPrice[]
+  customers Customer[]
+
+  @@map("service_areas")
+}
+
+enum ProductKind {
+  BOTTLE // 19L / 13L refills
+  OPEN_WATER // per litre at the counter
+  SERVICE // e.g. off-day delivery charge
+  DEPOSIT // refundable bottle deposit (priced per area like water)
+  STORE // store items (Phase 4)
+}
+
+model Product {
+  id                 String      @id // short code, e.g. R19, R13, OPEN, OFF, DEP
+  name               String
+  kind               ProductKind
+  litres             Decimal?    @db.Decimal(8, 2)
+  revenueAccountCode String?     @map("revenue_account_code")
+  trackStock         Boolean     @default(false) @map("track_stock")
+  countAtClose       Boolean     @default(false) @map("count_at_close")
+  sortOrder          Int         @default(0) @map("sort_order")
+  active             Boolean     @default(true)
+
+  areaPrices     AreaPrice[]
+  branchPrices   BranchPrice[]
+  customerPrices CustomerPrice[]
+
+  @@map("products")
+}
+
+// baseline delivery prices per service area, with effective dates (owner only)
+model AreaPrice {
+  id            String   @id @default(uuid()) @db.Uuid
+  areaId        String   @map("area_id")
+  productId     String   @map("product_id")
+  price         Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  setById       String?  @map("set_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  area    ServiceArea @relation(fields: [areaId], references: [id])
+  product Product     @relation(fields: [productId], references: [id])
+
+  @@unique([areaId, productId, effectiveFrom])
+  @@map("area_prices")
+}
+
+// counter (branch refill) prices per branch, with effective dates (owner only)
+model BranchPrice {
+  id            String   @id @default(uuid()) @db.Uuid
+  branchId      String   @map("branch_id")
+  productId     String   @map("product_id")
+  price         Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  setById       String?  @map("set_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch  Branch  @relation(fields: [branchId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([branchId, productId, effectiveFrom])
+  @@map("branch_prices")
+}
+
+// ------------------------------------------------------------------ customers
+
+enum CustomerStatus {
+  PENDING
+  ACTIVE
+  DEACTIVATION_REQUESTED
+  DEACTIVATED
+  REJECTED
+}
+
+model Customer {
+  id              String         @id @default(uuid()) @db.Uuid
+  number          String         @unique @default(dbgenerated("('CB-'::text || lpad((nextval('customer_number_seq'::regclass))::text, 6, '0'::text))"))
+  idn             String?
+  name            String
+  phone           String         @unique
+  address         String?
+  areaId          String?        @map("area_id")
+  status          CustomerStatus @default(PENDING)
+  commercial      Boolean        @default(false)
+  creditLimit     Int            @default(5000) @map("credit_limit")
+  overpayLimit    Int            @default(0) @map("overpay_limit")
+  payStyle        String         @default("cash") @map("pay_style")
+  pinLat          Decimal?       @map("pin_lat") @db.Decimal(9, 6)
+  pinLng          Decimal?       @map("pin_lng") @db.Decimal(9, 6)
+  pinSource       String?        @map("pin_source")
+  joinedOn        DateTime       @default(dbgenerated("(now() AT TIME ZONE 'Asia/Karachi'::text)::date")) @map("joined_on") @db.Date
+  approvedOn      DateTime?      @map("approved_on") @db.Date
+  approvedById    String?        @map("approved_by_id") @db.Uuid
+  addedById       String?        @map("added_by_id") @db.Uuid
+  addedVia        String         @default("staff") @map("added_via") // staff | app
+  passwordHash    String?        @map("password_hash")
+  mustSetPassword Boolean        @default(true) @map("must_set_password")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  area      ServiceArea?        @relation(fields: [areaId], references: [id])
+  prices    CustomerPrice[]
+  statusLog CustomerStatusLog[]
+  accounts  Account[]
+
+  @@index([areaId])
+  @@map("customers")
+}
+
+// each customer's own prices (copied from his area on approval; the owner can override with an effective date)
+model CustomerPrice {
+  id            String   @id @default(uuid()) @db.Uuid
+  customerId    String   @map("customer_id") @db.Uuid
+  productId     String   @map("product_id")
+  price         Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  reason        String?
+  setById       String?  @map("set_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@unique([customerId, productId, effectiveFrom])
+  @@map("customer_prices")
+}
+
+model CustomerStatusLog {
+  id         String          @id @default(uuid()) @db.Uuid
+  customerId String          @map("customer_id") @db.Uuid
+  fromStatus CustomerStatus? @map("from_status")
+  toStatus   CustomerStatus  @map("to_status")
+  byId       String?         @map("by_id") @db.Uuid
+  byName     String?         @map("by_name")
+  reason     String?
+  at         DateTime        @default(now()) @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+  @@map("customer_status_log")
+}
+
+// ------------------------------------------------------------------ accounting (double entry)
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+// chart of accounts. Codes: cash:<userId> (cash held by a person), branch-cash:<branchId>,
+// ar:<customerId> (customer water account), deposits, jazz, bank, equity, rev:*, exp:*
+model Account {
+  id         String      @id @default(uuid()) @db.Uuid
+  code       String      @unique
+  name       String
+  type       AccountType
+  userId     String?     @map("user_id") @db.Uuid
+  customerId String?     @map("customer_id") @db.Uuid
+  branchId   String?     @map("branch_id")
+  active     Boolean     @default(true)
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user     User?             @relation(fields: [userId], references: [id])
+  customer Customer?         @relation(fields: [customerId], references: [id])
+  branch   Branch?           @relation(fields: [branchId], references: [id])
+  lines    TransactionLine[]
+
+  @@map("accounts")
+}
+
+enum TxStatus {
+  POSTED // in the books
+  PENDING // waiting for approval: no lines yet
+  REJECTED
+  CANCELLED
+}
+
+model Transaction {
+  id          String   @id @default(uuid()) @db.Uuid
+  ref         String   @unique @default(dbgenerated("('TX-'::text || lpad((nextval('tx_ref_seq'::regclass))::text, 6, '0'::text))"))
+  type        String // sale, payment, expense, adjust, handover, balMove, … (more types in later phases)
+  postingDate DateTime @map("posting_date") @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdBy   String   @map("created_by") // display name at the time (also for the customer app)
+  lockRole    String   @map("lock_role") // whose day close locks it: owner | admin | accountant | rep:<userId>
+  branchId    String?  @map("branch_id")
+  customerId  String?  @map("customer_id") @db.Uuid
+  status      TxStatus @default(POSTED)
+  amount      Int?
+  method      String? // cash | jazz | bank
+  note        String?
+  data        Json     @default("{}") // type-specific details (items, empties, approval state, …)
+  clientId    String?  @unique @map("client_id") // idempotency key from the phone (rider offline queue)
+
+  lines TransactionLine[]
+
+  @@index([postingDate])
+  @@index([customerId, postingDate])
+  @@index([type, status])
+  @@map("transactions")
+}
+
+model TransactionLine {
+  id            String   @id @default(uuid()) @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  accountId     String   @map("account_id") @db.Uuid
+  debit         Int      @default(0)
+  credit        Int      @default(0)
+  postingDate   DateTime @map("posting_date") @db.Date
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  account     Account     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, postingDate])
+  @@index([transactionId])
+  @@map("transaction_lines")
+}
+
+// ------------------------------------------------------------------ control
+
+// a close locks every entry with that lock role and posting date; the owner reopens with a reason
+model DayClose {
+  id           String    @id @default(uuid()) @db.Uuid
+  role         String // owner | admin | accountant | rep:<userId>
+  date         DateTime  @db.Date
+  closedAt     DateTime  @default(now()) @map("closed_at") @db.Timestamptz(3)
+  closedById   String?   @map("closed_by_id") @db.Uuid
+  counts       Json      @default("{}")
+  reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
+  reopenedById String?   @map("reopened_by_id") @db.Uuid
+  reopenReason String?   @map("reopen_reason")
+
+  @@index([role, date])
+  @@map("day_closes")
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  at        DateTime @default(now()) @db.Timestamptz(3)
+  actorId   String?  @map("actor_id") @db.Uuid
+  actorName String   @map("actor_name")
+  action    String
+  target    String
+  reason    String?
+  data      Json     @default("{}")
+
+  @@index([at])
+  @@map("audit_log")
+}
+
+// ------------------------------------------------------------------ sign-in
+
+model OtpCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  phone     String
+  audience  String // staff | customer
+  purpose   String // first-login | reset
+  codeHash  String    @map("code_hash")
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([phone, audience])
+  @@map("otp_codes")
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  subjectType String    @map("subject_type") // staff | customer
+  subjectId   String    @map("subject_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([subjectType, subjectId])
+  @@map("refresh_tokens")
+}
