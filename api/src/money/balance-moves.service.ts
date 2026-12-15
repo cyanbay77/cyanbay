@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { PostingService } from '../ledger/posting.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { BottlesService } from '../bottles/bottles.service';
+import { NotifyService } from '../notify/notify.service';
 
 type Dir = 'dep2water' | 'water2dep';
 
@@ -15,7 +16,7 @@ type Dir = 'dep2water' | 'water2dep';
  */
 @Injectable()
 export class BalanceMovesService {
-  constructor(private prisma: PrismaService, private posting: PostingService, private ledger: LedgerService, private bottles: BottlesService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private posting: PostingService, private ledger: LedgerService, private bottles: BottlesService, private audit: AuditService, private notify: NotifyService) {}
 
   private lines(customerId: string, dir: Dir, amount: number) {
     return dir === 'dep2water'
@@ -48,6 +49,7 @@ export class BalanceMovesService {
     const { tx } = owner
       ? await this.posting.post(actor, { ...base, lines: this.lines(c.id, d.dir, d.amount) })
       : await this.posting.post(actor, { ...base, status: 'PENDING', lines: [] });
+    if (owner) await this.notify.notify(c.id, 'adjust', `PKR ${d.amount} moved ${d.dir === 'dep2water' ? 'from your deposit to your water bill' : 'from your water bill to your deposit'}. Your total balance is unchanged.`);
     await this.audit.log(actor, owner ? 'Balance moved' : 'Balance move requested', `${tx.ref} · ${c.number} · ${c.name} · PKR ${d.amount} ${d.dir === 'dep2water' ? 'deposit → water bill' : 'water bill → deposit'}`, d.reason);
     return this.view(tx);
   }
@@ -83,6 +85,7 @@ export class BalanceMovesService {
         const id_ = (code: string) => accs.find((a) => a.code === code)!.id;
         await db.transactionLine.createMany({ data: this.lines(t.customerId!, dir, amount).map((l: any) => ({ transactionId: id, accountId: id_(l.account), debit: l.debit ?? 0, credit: l.credit ?? 0, postingDate: t.postingDate })) });
       }
+      if (action === 'approve') await this.notify.notify(t.customerId!, 'adjust', `PKR ${amount} moved ${dir === 'dep2water' ? 'from your deposit to your water bill' : 'from your water bill to your deposit'}. Your total balance is unchanged.`, db);
       await this.audit.log(actor, { approve: 'Balance move approved', reject: 'Balance move rejected', change: 'Balance move changed', cancel: t.status === 'PENDING' ? 'Balance move withdrawn' : 'Balance move cancelled' }[action], `${t.ref} · PKR ${amount}`, f.reason ?? null, {}, db);
       return u;
     });

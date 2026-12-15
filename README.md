@@ -4,9 +4,9 @@ Water refill and delivery system for Cyan Bay (Pakistan).
 
 | Part | Folder | Stack | Status |
 |---|---|---|---|
-| API and database | `api/` | Node.js, NestJS, Prisma, PostgreSQL | **Phases 1–3 done** |
+| API and database | `api/` | Node.js, NestJS, Prisma, PostgreSQL | **Phases 1–4 done** |
 | Management web app (owner, admin, accountant, branch rep) | `web/` | React, TypeScript | **Phase 3 done** |
-| Customer app (Play Store) | `apps/customer/` | Flutter, Android | Phase 4 |
+| Customer app (Play Store) | `apps/customer/` | Flutter, Android | **Phase 4 done** (analyzed and tested; APK not built yet) |
 | Rider app (Play Store) | `apps/rider/` | Flutter, Android | **Phase 2 done** (analyzed and tested; APK not built yet) |
 
 The clickable prototype of every screen is the reference for what each part must do.
@@ -16,7 +16,7 @@ The clickable prototype of every screen is the reference for what each part must
 1. **Foundation (done):** database, Prisma schema and migrations, login (mobile + password, SMS codes), roles, staff users, branches, service areas, products, prices with effective dates, customers (sign-up, approval, rejection, deactivation, own prices), double-entry ledger, statements, day close and owner reopen, audit log.
 2. **Rider app and deliveries (done):** route (planned + off-day), QR lookup, deliveries/payments/empties with the default split (water bill, then deposit, then advance), bottles and deposits (each bottle keeps the deposit rate of the day it went out; returns release the newest first), more-empties-than-filled returns waiting for owner/admin approval (bottles and deposit amount, editable until the day closes), no-QR sales and allocation, not-delivered reasons, cash handovers, off-day bookings (customer side API), admin day-close checks. Rider app in Flutter with an offline queue.
 3. **Management web app (done):** dashboard, Today's activity, approvals (customers, bottle returns, no-QR, handovers, balance moves, deactivations), customers (statements: water, bottles, deposit; prices; move balance), ledgers with CSV, handovers, JazzCash & bank, day close with checks (admin: returns, no-QR, undelivered reasons; accountant: statements match; rep: cash count → shortage register), setup, audit trail; branch rep phone layout (counter, rentals, cash, close). Map moves to Phase 5.
-4. Customer app: home (total to pay, off-day bookings, alerts, banners), statements (cash, bottles, deposit, points), store, profile.
+4. **Customer app and push (done):** home (banners, total to pay with credit limit, breakdown, next delivery, off-day orders with cancel, latest 3 alerts), statements (cash, bottles, deposit, points), store (cash or points), alerts, profile (prices, QR, payment notices, complaints, change password). API: notifications (saved, then pushed by Firebase), loyalty points (earned per bottle, 12-month expiry, owner adjustments), store orders, banners, payment notices, complaints. Web: store orders, banners and store items setup, payment notices for the accountant, complaints in approvals, customer points.
 5. Reports and month-end: P&L, cash flow, litres sold, segments, exports, map.
 6. Testing with real users.
 7. Hosting and go-live (provider chosen then), Play Store release.

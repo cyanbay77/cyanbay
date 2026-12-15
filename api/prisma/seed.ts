@@ -35,6 +35,9 @@ async function main() {
     await prisma.branchPrice.upsert({ where: { branchId_productId_effectiveFrom: { branchId: 'MC', productId, effectiveFrom: d(today) } }, update: {}, create: { branchId: 'MC', productId, price, effectiveFrom: d(today) } });
   }
 
+  // loyalty: 1 point per 19L bottle (the owner can change it)
+  await prisma.loyaltyRule.upsert({ where: { effectiveFrom: d(today) }, update: {}, create: { effectiveFrom: d(today), per19: 1 } });
+
   const phone = process.env.SEED_OWNER_PHONE || '03000000000';
   const owner = await prisma.user.upsert({ where: { phone }, update: {}, create: { name: process.env.SEED_OWNER_NAME || 'Owner', phone, role: 'OWNER', mustSetPassword: true } });
   await prisma.account.upsert({ where: { code: 'cash:' + owner.id }, update: {}, create: { code: 'cash:' + owner.id, name: 'Cash with ' + owner.name, type: 'ASSET', userId: owner.id } });

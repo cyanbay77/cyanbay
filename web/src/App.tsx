@@ -17,15 +17,17 @@ import DayClose from './pages/DayClose';
 import Setup from './pages/Setup';
 import Bank from './pages/Bank';
 import Audit from './pages/Audit';
+import Store from './pages/Store';
 import { Counter, Rentals, RepCash } from './pages/Rep';
 import { useNavigate } from 'react-router-dom';
 
-type Item = { to: string; label: string; roles: Me['role'][]; badge?: 'approvals' };
+type Item = { to: string; label: string; roles: Me['role'][]; badge?: 'approvals' | 'store' };
 const NAV: Item[] = [
   { to: '/', label: 'Dashboard', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/today', label: "Today's activity", roles: ['OWNER', 'ADMIN'] },
   { to: '/approvals', label: 'Approvals', roles: ['OWNER', 'ADMIN'], badge: 'approvals' },
   { to: '/customers', label: 'Customers', roles: ['OWNER', 'ADMIN'] },
+  { to: '/store', label: 'Store orders', roles: ['OWNER', 'ADMIN'], badge: 'store' },
   { to: '/ledgers', label: 'Ledgers', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/handovers', label: 'Handovers', roles: ['OWNER', 'ADMIN'] },
   { to: '/bank', label: 'JazzCash & bank', roles: ['OWNER', 'ACCOUNTANT'] },
@@ -61,7 +63,7 @@ function BackOffice({ me }: { me: Me }) {
         {items.map((n) => (
           <NavLink key={n.to} component={RLink} to={n.to} label={n.label} onClick={close}
             active={n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to)}
-            rightSection={n.badge && dash.data?.approvals?.total ? <Badge size="sm" color="red">{dash.data.approvals.total}</Badge> : null} />
+            rightSection={n.badge === 'approvals' && dash.data?.approvals?.total ? <Badge size="sm" color="red">{dash.data.approvals.total}</Badge> : n.badge === 'store' && dash.data?.storeOrders ? <Badge size="sm" color="orange">{dash.data.storeOrders}</Badge> : null} />
         ))}
       </AppShell.Navbar>
       <AppShell.Main>
@@ -77,6 +79,7 @@ function BackOffice({ me }: { me: Me }) {
           <Route path="/day-close" element={<DayClose />} />
           <Route path="/setup" element={<Setup />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/store" element={<Store />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </AppShell.Main>

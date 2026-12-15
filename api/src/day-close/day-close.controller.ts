@@ -87,7 +87,9 @@ export class DayCloseController {
       await this.audit.log(a, 'Day closed', `${role} · ${d.date}`, null, d.counts ?? {}, db);
       if (role === 'admin') {
         // customers are alerted about missed deliveries only once the admin closes the day
-        await db.visit.updateMany({ where: { date: toDbDate(d.date), notifiedAt: null, code: { in: ['not-home', 'not-needed'] } }, data: { notifiedAt: new Date() } });
+        const toAlert = await db.visit.findMany({ where: { date: toDbDate(d.date), notifiedAt: null, code: { in: ['not-home', 'not-needed'] } } });
+        for (const v of toAlert) await db.notification.create({ data: { customerId: v.customerId, kind: 'alert', text: v.code === 'not-home' ? 'Our rider came to deliver today but you were not at home. Call us or book an off-day delivery if you need water.' : 'No delivery today: you told us you did not need water. We will come on your next delivery day.' } });
+        await db.visit.updateMany({ where: { id: { in: toAlert.map((v) => v.id) } }, data: { notifiedAt: new Date() } });
         const missed = await db.visit.findMany({ where: { date: toDbDate(d.date), offDayBookingId: { not: null } } });
         for (const v of missed) await db.offDayBooking.updateMany({ where: { id: v.offDayBookingId!, status: 'BOOKED' }, data: { status: 'NOT_DELIVERED' } });
       }

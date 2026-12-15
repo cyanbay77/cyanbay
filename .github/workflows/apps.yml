@@ -1,4 +1,4 @@
-name: Web and rider app
+name: Web, rider and customer apps
 on:
   push: { paths: ["web/**", "apps/**", ".github/workflows/apps.yml"] }
   pull_request: { paths: ["web/**", "apps/**"] }
@@ -15,6 +15,16 @@ jobs:
   rider:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/rider } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+  customer:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/customer } }
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2

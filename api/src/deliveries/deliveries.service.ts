@@ -6,6 +6,11 @@ import { AuditService } from '../audit/audit.service';
 import { PostingService, LineInput } from '../ledger/posting.service';
 import { PricingService } from '../setup/pricing.service';
 import { BottlesService } from '../bottles/bottles.service';
+import { NotifyService } from '../notify/notify.service';
+import { LoyaltyService } from '../loyalty/loyalty.service';
+
+const pk = (n: number) => 'PKR ' + new Intl.NumberFormat('en-US').format(n);
+
 
 export interface VisitItem { productId: string; qty: number }
 export interface RecordVisitInput {
@@ -31,7 +36,7 @@ export interface RecordVisitInput {
  */
 @Injectable()
 export class DeliveriesService {
-  constructor(private prisma: PrismaService, private posting: PostingService, private pricing: PricingService, private bottles: BottlesService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private posting: PostingService, private pricing: PricingService, private bottles: BottlesService, private audit: AuditService, private notify: NotifyService, private loyalty: LoyaltyService) {}
 
   private int(n: unknown, what: string) {
     const v = n == null ? 0 : Number(n);
@@ -113,6 +118,10 @@ export class DeliveriesService {
       if (extra > 0) await db.bottleMove.create({ data: { customerId: c.id, transactionId: tx.id, postingDate: toDbDate(date), kind: 'empties', qty: -extra, status: 'PENDING', createdById: actor.id, note: `${extra} more empties back than filled given` } });
       if (booking && filled19 > 0) await db.offDayBooking.update({ where: { id: booking.id }, data: { status: 'DELIVERED', deliveryTxId: tx.id } });
       if (input.pin) await db.customer.update({ where: { id: c.id }, data: { pinLat: input.pin.lat, pinLng: input.pin.lng, pinSource: 'rider' } });
+      // customer alerts: the delivery and the cash are two separate lines
+      if (items.length) await this.notify.notify(c.id, booking ? 'offday' : 'delivery', `${booking ? 'Off-day delivery delivered: ' : 'Delivered: '}${billed.filter((b) => b.productId !== 'OFF').map((b) => `${b.qty} × ${b.productId === 'R19' ? '19L' : b.productId === 'R13' ? '13L' : b.productId}`).join(', ')} · ${pk(bill)}`, db);
+      if (cash) await this.notify.notify(c.id, 'payment', `Paid ${pk(cash)} cash to the rider`, db);
+      if (filled19) await this.loyalty.earn(db, c.id, filled19, date, tx.id);
 
       const waterAfter = waterBefore + bill - (split.water + split.advance);
       return { duplicate: false, ref: tx.ref, id: tx.id, bill, split, bottlesLeft: net, emptiesWaitingApproval: extra, waterBalance: waterAfter, overCreditLimit: waterAfter > c.creditLimit };

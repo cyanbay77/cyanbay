@@ -6,11 +6,12 @@ import { AuditService } from '../audit/audit.service';
 import { PostingService, LineInput } from '../ledger/posting.service';
 import { BottlesService } from '../bottles/bottles.service';
 import { DeliveriesService } from '../deliveries/deliveries.service';
+import { NotifyService } from '../notify/notify.service';
 
 /** Cash expenses (branch rep, admin, owner) and JazzCash / bank entries (accountant, owner). */
 @Injectable()
 export class MoneyService {
-  constructor(private prisma: PrismaService, private posting: PostingService, private bottles: BottlesService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private posting: PostingService, private bottles: BottlesService, private audit: AuditService, private notify: NotifyService) {}
 
   async expenseCategories() {
     return this.prisma.account.findMany({ where: { code: { startsWith: 'exp:' }, active: true, NOT: { code: { in: ['exp:shortage', 'exp:adjust'] } } }, select: { code: true, name: true }, orderBy: { name: 'asc' } });
@@ -64,6 +65,7 @@ export class MoneyService {
     const { tx } = await this.posting.post(actor, { type: d.kind === 'receipt' ? 'payment' : d.kind === 'expense' ? 'expense' : 'transfer', postingDate: date, customerId, amount: d.amount, method: d.account,
       note: [d.note?.trim(), d.reference ? 'Ref ' + d.reference : ''].filter(Boolean).join(' · ') || null, data: { kind: d.kind, account: d.account, category: d.category ?? null, reference: d.reference ?? null, split }, lines });
     await this.audit.log(actor, d.account === 'jazz' ? 'JazzCash entry' : 'Bank entry', `${tx.ref} · ${d.kind} · PKR ${d.amount}`);
+    if (customerId && !String(d.note || '').includes('Payment notice')) await this.notify.notify(customerId, 'payment', `Payment received: PKR ${d.amount} by ${d.account === 'jazz' ? 'JazzCash' : 'bank transfer'}${d.reference ? ' · ' + d.reference : ''}`);
     return { ref: tx.ref, split };
   }
 }

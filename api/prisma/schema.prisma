@@ -190,6 +190,9 @@ model Customer {
   bottleMoves    BottleMove[]
   offDayBookings OffDayBooking[]
   visits         Visit[]
+  notifications  Notification[]
+  pointsEntries  PointsEntry[]
+  storeOrders    StoreOrder[]
 
   @@index([areaId])
   @@map("customers")
@@ -483,4 +486,156 @@ model Handover {
   @@index([fromUserId])
   @@index([toUserId])
   @@map("handovers")
+}
+
+// ------------------------------------------------------------------ customer app (Phase 4)
+
+// alerts feed in the customer app; each one is also sent as a push notification when the phone is registered
+model Notification {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  kind       String // delivery | payment | offday | rental | adjust | alert | store | points
+  text       String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  readAt     DateTime? @map("read_at") @db.Timestamptz(3)
+  pushedAt   DateTime? @map("pushed_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id          String   @id @default(uuid()) @db.Uuid
+  subjectType String   @map("subject_type") // customer | staff
+  subjectId   String   @map("subject_id") @db.Uuid
+  token       String   @unique
+  platform    String   @default("android")
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([subjectType, subjectId])
+  @@map("device_tokens")
+}
+
+// loyalty points: earn (+, expires 12 months later), hold (− while a store order is open), release (+ when cancelled),
+// redeem (− when delivered), adjust (owner, ±)
+model PointsEntry {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  kind       String
+  pts        Int
+  date       DateTime  @db.Date
+  expiresOn  DateTime? @map("expires_on") @db.Date
+  orderId    String?   @map("order_id") @db.Uuid
+  txId       String?   @map("tx_id") @db.Uuid
+  note       String?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy  String?   @map("created_by")
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, date])
+  @@map("points_entries")
+}
+
+model LoyaltyRule {
+  id            String   @id @default(uuid()) @db.Uuid
+  effectiveFrom DateTime @unique @map("effective_from") @db.Date
+  per19         Int      @map("per_19") // points per 19L bottle delivered or refilled
+  setById       String?  @map("set_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("loyalty_rules")
+}
+
+model Banner {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String
+  message   String
+  type      String // offer | price | notice
+  button    String   @default("none") // none | store | prices
+  photoUrl  String?  @map("photo_url")
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  areaIds   String[] @map("area_ids") // empty = all customers
+  sortOrder Int      @default(0) @map("sort_order")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("banners")
+}
+
+model StoreItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  photoUrl    String?  @map("photo_url")
+  pay         String   @default("both") // both | cash | points
+  cashPrice   Int      @default(0) @map("cash_price")
+  points      Int      @default(0)
+  active      Boolean  @default(true)
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  orders StoreOrder[]
+
+  @@map("store_items")
+}
+
+model StoreOrder {
+  id           String    @id @default(uuid()) @db.Uuid
+  ref          String    @unique @default(dbgenerated("('ORD-'::text || lpad((nextval('order_ref_seq'::regclass))::text, 5, '0'::text))"))
+  customerId   String    @map("customer_id") @db.Uuid
+  itemId       String    @map("item_id") @db.Uuid
+  itemName     String    @map("item_name")
+  pay          String // cash | points
+  cash         Int       @default(0)
+  points       Int       @default(0)
+  status       String    @default("OPEN") // OPEN | DELIVERED | CANCELLED
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt    DateTime? @map("settled_at") @db.Timestamptz(3)
+  settledBy    String?   @map("settled_by")
+  cancelReason String?   @map("cancel_reason")
+  txId         String?   @map("tx_id") @db.Uuid
+
+  customer Customer  @relation(fields: [customerId], references: [id])
+  item     StoreItem @relation(fields: [itemId], references: [id])
+
+  @@index([status])
+  @@index([customerId])
+  @@map("store_orders")
+}
+
+// customer says "I paid by JazzCash / bank"; the accountant confirms (posts it) or marks it not received
+model PaymentNotice {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  method     String // jazz | bank
+  amount     Int
+  reference  String?
+  paidOn     DateTime  @map("paid_on") @db.Date
+  status     String    @default("OPEN") // OPEN | CONFIRMED | NOT_RECEIVED
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt  DateTime? @map("settled_at") @db.Timestamptz(3)
+  settledBy  String?   @map("settled_by")
+  txId       String?   @map("tx_id") @db.Uuid
+  note       String?
+
+  @@index([status])
+  @@map("payment_notices")
+}
+
+model Complaint {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  text       String
+  status     String    @default("OPEN") // OPEN | CLOSED
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  closedAt   DateTime? @map("closed_at") @db.Timestamptz(3)
+  closedBy   String?   @map("closed_by")
+  reply      String?
+
+  @@index([status])
+  @@map("complaints")
 }

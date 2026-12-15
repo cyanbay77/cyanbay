@@ -17,8 +17,9 @@ export default function Approvals() {
   const noqr = useQuery({ queryKey: ['ap-noqr'], queryFn: () => api<any[]>('/noqr') });
   const hos = useQuery({ queryKey: ['ap-ho'], queryFn: () => api<any[]>('/handovers', { query: { status: 'OPEN' } }) });
   const moves = useQuery({ queryKey: ['ap-moves'], queryFn: () => api<any[]>('/balance-moves/pending') });
+  const comps = useQuery({ queryKey: ['ap-comp'], queryFn: () => api<any[]>('/complaints') });
   const deact = useQuery({ queryKey: ['ap-deact'], queryFn: () => api('/customers', { query: { status: 'DEACTIVATION_REQUESTED', take: 200 } }) });
-  const refresh = () => { ['ap-cust', 'ap-returns', 'ap-noqr', 'ap-ho', 'ap-moves', 'ap-deact', 'dashboard', 'route'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); };
+  const refresh = () => { ['ap-cust', 'ap-returns', 'ap-noqr', 'ap-ho', 'ap-moves', 'ap-deact', 'ap-comp', 'dashboard', 'route'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); };
   const hoMine = (hos.data ?? []).filter((h) => h.canAccept);
   const tabs = [
     { v: 'cust', label: 'New customers', n: pendingCust.data?.total ?? 0 },
@@ -26,6 +27,7 @@ export default function Approvals() {
     { v: 'noqr', label: 'No-QR sales', n: noqr.data?.length ?? 0 },
     { v: 'ho', label: 'Handovers', n: hoMine.length },
     { v: 'moves', label: 'Balance moves', n: moves.data?.length ?? 0 },
+    { v: 'comp', label: 'Complaints', n: comps.data?.length ?? 0 },
     { v: 'deact', label: 'Deactivations', n: deact.data?.total ?? 0 },
   ];
   return (
@@ -41,6 +43,11 @@ export default function Approvals() {
         <Tabs.Panel value="moves" pt="md"><Stack>
           <Text size="sm" c="dimmed">Moves between a customer's water bill and deposit asked for by the admin. The overall balance stays the same. Only the owner approves.</Text>
           {(moves.data ?? []).map((m) => <MoveCard key={m.id} m={m} owner={owner} done={refresh} />)}{!moves.data?.length && <Empty>No balance moves waiting.</Empty>}</Stack></Tabs.Panel>
+        <Tabs.Panel value="comp" pt="md"><Stack>{(comps.data ?? []).map((c) => (
+          <Card key={c.id}><Group justify="space-between" align="flex-start">
+            <div><Text fw={600}>{custLabel(c.customer)} · {dateLabel(c.createdAt)} {timeLabel(c.createdAt)}</Text><Text>{c.text}</Text></div>
+            <Button variant="default" onClick={() => { let reply = ''; confirmAction('Close this complaint?', <Stack><Text size="sm">The customer gets an alert.</Text><TextInput label="Reply (optional)" onChange={(e) => (reply = e.currentTarget.value)} /></Stack>, 'Close complaint', async () => { try { await post(`/complaints/${c.id}/close`, { reply }); ok('Complaint closed.'); refresh(); } catch (e) { fail(e); } }, false); }}>Close</Button>
+          </Group></Card>))}{!comps.data?.length && <Empty>No open complaints.</Empty>}</Stack></Tabs.Panel>
         <Tabs.Panel value="deact" pt="md"><Stack>{(deact.data?.rows ?? []).map((c: any) => (
           <Card key={c.id}><Group justify="space-between">
             <div><Text fw={600}>{custLabel(c)}</Text><Text size="sm">{waterText(c.balance)}</Text></div>

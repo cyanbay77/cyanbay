@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, patch, post } from '../api';
 import { dateLabel, pkr, roleName, todayPk } from '../format';
 import { Card, Page, StatusBadge, confirmAction, fail, ok } from '../components/ui';
+import { Banners, StoreItems } from './CustomerAppSetup';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -12,9 +13,11 @@ export default function Setup() {
   return (
     <Page title="Setup">
       <Tabs defaultValue="users">
-        <Tabs.List><Tabs.Tab value="users">Staff</Tabs.Tab><Tabs.Tab value="areas">Service areas & prices</Tabs.Tab></Tabs.List>
+        <Tabs.List><Tabs.Tab value="users">Staff</Tabs.Tab><Tabs.Tab value="areas">Service areas & prices</Tabs.Tab><Tabs.Tab value="banners">Customer banners</Tabs.Tab><Tabs.Tab value="store">Store items & points</Tabs.Tab></Tabs.List>
         <Tabs.Panel value="users" pt="md"><Users /></Tabs.Panel>
         <Tabs.Panel value="areas" pt="md"><Areas /></Tabs.Panel>
+        <Tabs.Panel value="banners" pt="md"><Banners /></Tabs.Panel>
+        <Tabs.Panel value="store" pt="md"><StoreItems /></Tabs.Panel>
       </Tabs>
     </Page>
   );

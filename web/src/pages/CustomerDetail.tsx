@@ -18,9 +18,10 @@ export default function CustomerDetail() {
   const st = useQuery({ queryKey: ['stmt', id], queryFn: () => api(`/customers/${id}/statement`) });
   const bt = useQuery({ queryKey: ['bottles', id], queryFn: () => api(`/customers/${id}/bottles`) });
   const pr = useQuery({ queryKey: ['cprices', id], queryFn: () => api(`/customers/${id}/prices`) });
+  const pts = useQuery({ queryKey: ['cpoints', id], queryFn: () => api(`/customers/${id}/points`) });
   const [moving, setMoving] = useState(false);
   const [pricing, setPricing] = useState(false);
-  const refresh = () => ['customer', 'stmt', 'bottles', 'cprices'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
+  const refresh = () => ['customer', 'stmt', 'bottles', 'cprices', 'cpoints'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
   if (!c.data) return null;
   const x = c.data, s = STATUS[x.status];
   const dep = bt.data;
@@ -42,7 +43,7 @@ export default function CustomerDetail() {
         <Stat label="Deposit balance" value={dep ? depositText(dep.due) : '…'} color={dep?.due > 0 ? 'red' : 'green'} />
       </SimpleGrid>
       <Tabs defaultValue="water">
-        <Tabs.List><Tabs.Tab value="water">Water statement</Tabs.Tab><Tabs.Tab value="bottles">Bottles</Tabs.Tab><Tabs.Tab value="deposit">Deposit</Tabs.Tab><Tabs.Tab value="prices">Prices</Tabs.Tab><Tabs.Tab value="log">Status history</Tabs.Tab></Tabs.List>
+        <Tabs.List><Tabs.Tab value="water">Water statement</Tabs.Tab><Tabs.Tab value="bottles">Bottles</Tabs.Tab><Tabs.Tab value="deposit">Deposit</Tabs.Tab><Tabs.Tab value="prices">Prices</Tabs.Tab><Tabs.Tab value="points">Points</Tabs.Tab><Tabs.Tab value="log">Status history</Tabs.Tab></Tabs.List>
         <Tabs.Panel value="water" pt="md">
           {st.data && <Card>
             <Group justify="space-between" mb="xs"><Text fw={600}>Closing balance {waterText(st.data.closing)}</Text><Button size="xs" variant="default" onClick={() => downloadCsv(x.number + '-water', st.data.rows.map((r: any) => ({ date: r.postingDate, ref: r.ref, type: r.type, note: r.note ?? '', debit: r.debit, credit: r.credit, balance: r.balance })))}>Export CSV</Button></Group>
@@ -70,6 +71,11 @@ export default function CustomerDetail() {
               <Table.Tbody>{(pr.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{h.productId}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td><Table.Td>{h.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
           </Card>
         </Tabs.Panel>
+        <Tabs.Panel value="points" pt="md"><Card>
+          <Group justify="space-between"><Text fw={600}>{pts.data?.available ?? 0} points available{pts.data?.expiringSoon ? ` · ${pts.data.expiringSoon} expire on ${dateLabel(pts.data.expiringOn)}` : ''}</Text>
+            {owner && <Button size="xs" variant="default" onClick={() => { let n = 0, note = ''; confirmAction('Adjust points', <Stack><NumberInput label="Points (+ to add, − to remove)" onChange={(v) => (n = Number(v) || 0)} /><TextInput label="Note (the customer sees it)" onChange={(e) => (note = e.currentTarget.value)} /></Stack>, 'Save', async () => { try { await post(`/customers/${id}/points`, { pts: n, note }); ok('Points saved.'); refresh(); } catch (e) { fail(e); } }, false); }}>Adjust points</Button>}</Group>
+          <Table mt="sm"><Table.Tbody>{(pts.data?.lines ?? []).map((l: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(l.date)}</Table.Td><Table.Td>{l.kind}{l.note ? ' · ' + l.note : ''}</Table.Td><Table.Td ta="right" c={l.pts > 0 ? 'green' : 'red'}>{l.pts > 0 ? '+' : ''}{l.pts}</Table.Td><Table.Td ta="right">{l.balance}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+        </Card></Tabs.Panel>
         <Tabs.Panel value="log" pt="md"><Card><Table><Table.Tbody>{(x.statusLog ?? []).map((l: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(l.at)} {timeLabel(l.at)}</Table.Td><Table.Td>{l.to}</Table.Td><Table.Td>{l.by}</Table.Td><Table.Td>{l.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table></Card></Tabs.Panel>
       </Tabs>
       {moving && <MoveBalance customer={x} onClose={() => { setMoving(false); refresh(); }} />}

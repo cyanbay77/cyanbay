@@ -43,5 +43,4 @@ flutter build apk --release --dart-define=API_URL=https://<your-api>
 | `lib/data/providers.dart` | Route (with a saved copy for no signal) and today's summary |
 | `lib/screens/` | Sign-in, home and route, stop (delivery entry / not delivered), QR scan, no-QR sale, handover |
 
-Notes: SQLite through `sqflite` is used for the offline queue instead of `drift` (no code generation needed). Push notifications
-(Firebase Cloud Messaging) are added in Phase 4 together with the customer app.
+Notes: SQLite through `sqflite` is used for the offline queue instead of `drift` (no code generation needed).

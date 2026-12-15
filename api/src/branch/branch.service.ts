@@ -7,6 +7,8 @@ import { PostingService, LineInput } from '../ledger/posting.service';
 import { PricingService } from '../setup/pricing.service';
 import { BottlesService } from '../bottles/bottles.service';
 import { DeliveriesService } from '../deliveries/deliveries.service';
+import { NotifyService } from '../notify/notify.service';
+import { LoyaltyService } from '../loyalty/loyalty.service';
 
 /**
  * Branch counter (branch rep): refills at the branch's counter prices (the customer fills his own bottle, so no bottle moves),
@@ -14,7 +16,7 @@ import { DeliveriesService } from '../deliveries/deliveries.service';
  */
 @Injectable()
 export class BranchService {
-  constructor(private prisma: PrismaService, private posting: PostingService, private pricing: PricingService, private bottles: BottlesService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private posting: PostingService, private pricing: PricingService, private bottles: BottlesService, private audit: AuditService, private notify: NotifyService, private loyalty: LoyaltyService) {}
 
   private branchOf(actor: Actor) {
     if (!actor.branchId) throw new ForbiddenException('You are not assigned to a branch.');
@@ -57,6 +59,11 @@ export class BranchService {
     }
     const { tx, duplicate } = await this.posting.post(actor, { type: 'counterSale', postingDate: date, branchId, customerId: d.customerId ?? null, amount: d.cash || bill, method: 'cash', clientId: d.clientId,
       note: billed.map((b) => `${b.qty} × ${b.productId}`).join(', '), data: { items: billed, bill, split, walkIn: !d.customerId }, lines });
+    if (d.customerId && !duplicate) {
+      await this.notify.notify(d.customerId, 'delivery', `Branch refill: ${billed.map((b) => `${b.qty} × ${b.productId === 'OPEN' ? 'L open water' : b.productId === 'R19' ? '19L' : '13L'}`).join(', ')} · PKR ${bill}${d.cash ? ` · paid PKR ${d.cash} cash` : ''}`);
+      const r19 = billed.filter((b) => b.productId === 'R19').reduce((s, b) => s + b.qty, 0);
+      if (r19) await this.prisma.$transaction((db) => this.loyalty.earn(db, d.customerId!, r19, date, tx.id));
+    }
     return { ref: tx.ref, duplicate, bill, split };
   }
 

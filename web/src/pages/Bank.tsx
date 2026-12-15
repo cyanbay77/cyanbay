@@ -3,7 +3,8 @@ import { Button, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { pkr, todayPk } from '../format';
-import { Card, Page, Stat, confirmAction, fail, ok } from '../components/ui';
+import { Card, Empty, Page, Stat, confirmAction, fail, ok } from '../components/ui';
+import { custLabel, dateLabel } from '../format';
 import CustomerPicker from '../components/CustomerPicker';
 
 /** Accountant / owner: JazzCash and bank receipts, expenses and transfers to the owner. */
@@ -31,6 +32,7 @@ export default function Bank() {
   return (
     <Page title="JazzCash & bank">
       <SimpleGrid cols={{ base: 1, sm: 2 }}><Stat label="JazzCash" value={pkr(bal('jazz'))} /><Stat label="Bank" value={pkr(bal('bank'))} /></SimpleGrid>
+      <Notices />
       <Card>
         <Stack>
           <Group wrap="wrap">
@@ -50,5 +52,28 @@ export default function Bank() {
         </Stack>
       </Card>
     </Page>
+  );
+}
+
+/** Payments customers say they made in the app: confirm (posts it with the usual split) or not received (customer is told). */
+function Notices() {
+  const qc = useQueryClient();
+  const { data = [] } = useQuery({ queryKey: ['notices'], queryFn: () => api<any[]>('/payment-notices') });
+  const done = () => { qc.invalidateQueries({ queryKey: ['notices'] }); qc.invalidateQueries({ queryKey: ['accounts'] }); };
+  return (
+    <Card>
+      <Text fw={600} mb="xs">Payment notices from customers</Text>
+      <Stack>
+        {data.map((n) => (
+          <Group key={n.id} justify="space-between" wrap="wrap">
+            <div><Text fw={600}>{custLabel(n.customer)}</Text><Text size="sm">{pkr(n.amount)} by {n.method === 'jazz' ? 'JazzCash' : 'bank transfer'} on {dateLabel(n.paidOn)}{n.reference ? ' · ' + n.reference : ''}</Text></div>
+            <Group>
+              <Button onClick={() => confirmAction('Confirm this payment?', `${pkr(n.amount)} is posted to ${n.method === 'jazz' ? 'JazzCash' : 'bank'} for ${n.customer.name} (water bill first, then deposit).`, 'Confirm', async () => { try { await post(`/payment-notices/${n.id}/confirm`); ok('Payment posted.'); done(); } catch (e) { fail(e); } }, false)}>Received</Button>
+              <Button color="red" variant="light" onClick={() => { let note = ''; confirmAction('Mark as not received?', <Stack><Text size="sm">The customer is told to check the details.</Text><TextInput label="Note" onChange={(e) => (note = e.currentTarget.value)} /></Stack>, 'Not received', async () => { try { await post(`/payment-notices/${n.id}/not-received`, { note }); ok('Customer told.'); done(); } catch (e) { fail(e); } }); }}>Not received</Button>
+            </Group>
+          </Group>))}
+        {!data.length && <Empty>No payment notices waiting.</Empty>}
+      </Stack>
+    </Card>
   );
 }

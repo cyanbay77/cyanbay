@@ -4,6 +4,7 @@ import { Actor } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { PricingService } from '../setup/pricing.service';
+import { NotifyService } from '../notify/notify.service';
 
 export const OFFDAY_SAME_DAY_CUTOFF = '17:00'; // Pakistan time
 const MAX_BOTTLES = 50;
@@ -19,7 +20,7 @@ function pkTime(now = new Date()) {
  */
 @Injectable()
 export class OffDayService {
-  constructor(private prisma: PrismaService, private pricing: PricingService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private pricing: PricingService, private audit: AuditService, private notify: NotifyService) {}
 
   async book(actor: Actor, forDate: string, qty: number, now = new Date()) {
     if (actor.kind !== 'customer') throw new ForbiddenException();
@@ -35,6 +36,7 @@ export class OffDayService {
     const p = await this.pricing.customerPrices(c.id, forDate);
     const unit = (p.R19 ?? 0) + (p.OFF ?? 0);
     const b = await this.prisma.offDayBooking.create({ data: { customerId: c.id, forDate: toDbDate(forDate), qty, unitPrice: unit, amount: unit * qty } });
+    await this.notify.notify(c.id, 'offday', `Off-day delivery booked: ${qty} × 19L for ${forDate} · PKR ${unit * qty}`);
     return this.view(b);
   }
 
@@ -55,6 +57,7 @@ export class OffDayService {
     const why = String(reason || '').trim();
     if (!byCustomer && why.length < 5) throw new BadRequestException('Write the reason (a few words). The customer sees it.');
     const u = await this.prisma.offDayBooking.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledBy: byCustomer ? 'customer' : actor.name, cancelReason: why || null } });
+    await this.notify.notify(b.customerId, 'offday', `Off-day delivery for ${fromDbDate(b.forDate)} cancelled ${byCustomer ? 'by you' : 'by Cyan Bay' + (why ? ': ' + why : '')}. Nothing was charged.`);
     await this.audit.log(actor, 'Off-day delivery cancelled', `${b.ref} · ${b.customer.number} · ${b.customer.name} · ${b.qty} × 19L on ${fromDbDate(b.forDate)}`, why || null);
     return this.view(u);
   }

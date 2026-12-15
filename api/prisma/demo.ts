@@ -64,6 +64,16 @@ async function main() {
 
   const sana = await login('03005556666');
   await call(sana, '/bank-entries', { account: 'jazz', kind: 'receipt', amount: 500, customerId: cust[3], reference: 'TID 88123' });
+  // customer app: store items, banners, and a customer who can sign in
+  await call(owner, '/store/items', { name: '19L bottle stand', description: 'Steel stand for one bottle', pay: 'both', cashPrice: 1200, points: 20, sortOrder: 1 });
+  await call(owner, '/store/items', { name: 'Water dispenser (hot and cold)', pay: 'cash', cashPrice: 18500, sortOrder: 2 });
+  await call(owner, '/store/items', { name: 'Free 19L refill', pay: 'points', points: 10, sortOrder: 3 });
+  const pk = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+  const inTwoWeeks = new Date(Date.parse(pk + 'T00:00:00Z') + 14 * 864e5).toISOString().slice(0, 10);
+  await call(owner, '/banners', { title: 'Free 19L on your 10th bottle', message: 'Collect points on every bottle and swap them in the Store.', type: 'offer', button: 'store', startDate: pk, endDate: inTwoWeeks, sortOrder: 1 });
+  await call(owner, '/banners', { title: 'New prices from 1 January', message: '19L delivery becomes PKR 160. Your current price stays until then.', type: 'price', button: 'prices', startDate: pk, endDate: inTwoWeeks, sortOrder: 2 });
+  await prisma.customer.updateMany({ where: { phone: '03214567890' }, data: { passwordHash: hash, mustSetPassword: false } });
+  console.log('Customer app: Fatima Malik 03214567890, password ' + PW);
   console.log('Demo ready. Staff sign in with password "' + PW + '":');
   for (const s of staff) console.log(`  ${s.role.padEnd(10)} ${s.name.padEnd(8)} ${s.phone}`);
 }

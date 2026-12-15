@@ -34,6 +34,11 @@ import { MoneyController } from './money/money.controller';
 import { BranchService } from './branch/branch.service';
 import { BranchController } from './branch/branch.controller';
 import { DashboardController } from './dashboard/dashboard.controller';
+import { NotifyService } from './notify/notify.service';
+import { LoyaltyService } from './loyalty/loyalty.service';
+import { StoreService } from './store/store.service';
+import { CustAppService } from './custapp/custapp.service';
+import { CustAppController, CustAppAdminController } from './custapp/custapp.controller';
 
 @Controller()
 class HealthController {
@@ -44,9 +49,9 @@ class HealthController {
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
-  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController],
+  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController, CustAppController, CustAppAdminController],
   providers: [
-    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService,
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, NotifyService, LoyaltyService, StoreService, CustAppService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: DbErrorsFilter },
   ],

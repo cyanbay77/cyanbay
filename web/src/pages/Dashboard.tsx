@@ -12,13 +12,13 @@ export default function Dashboard() {
   const { data: d } = useQuery({ queryKey: ['dashboard'], queryFn: () => api('/dashboard'), refetchInterval: 60_000 });
   if (!d) return null;
   if (me!.role === 'ACCOUNTANT') return (
-    <Page title="Dashboard"><SimpleGrid cols={{ base: 1, sm: 2 }}><Stat label="JazzCash" value={pkr(d.jazz)} /><Stat label="Bank" value={pkr(d.bank)} /></SimpleGrid></Page>
+    <Page title="Dashboard"><SimpleGrid cols={{ base: 1, sm: 2 }}><Stat label="JazzCash" value={pkr(d.jazz)} /><Stat label="Bank" value={pkr(d.bank)} /><Stat label="Payment notices to check" value={d.paymentNotices} color={d.paymentNotices ? 'red' : undefined} /></SimpleGrid></Page>
   );
   const a = d.approvals;
   return (
     <Page title="Dashboard" actions={<Text c="dimmed">{dateLabel(d.date)}</Text>}>
       <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
-        <Stat label="Approvals waiting" value={a.total} color={a.total ? 'red' : undefined} sub={`${a.customers} customers · ${a.returns} bottle returns · ${a.noqr} no-QR · ${a.handovers} handovers · ${a.moves} balance moves · ${a.deactivations} deactivations`} />
+        <Stat label="Approvals waiting" value={a.total} color={a.total ? 'red' : undefined} sub={`${a.customers} customers · ${a.returns} bottle returns · ${a.noqr} no-QR · ${a.handovers} handovers · ${a.moves} balance moves · ${a.deactivations} deactivations · ${a.complaints} complaints`} />
         <Stat label="Today's stops" value={`${d.today.delivered} / ${d.today.stops}`} sub={`${d.today.pending} pending · ${d.today.notDelivered} not delivered`} />
         <Stat label="Cash collected today" value={pkr(d.today.cashCollected)} />
         {'jazz' in d ? <Stat label="JazzCash · Bank" value={pkr(d.jazz)} sub={'Bank ' + pkr(d.bank)} /> : <Stat label="No-QR cash to allocate" value={pkr(d.noqrCash)} />}

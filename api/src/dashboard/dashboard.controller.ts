@@ -19,7 +19,7 @@ export class DashboardController {
     const b = (code: string) => Number(bal.find((x) => x.code === code)?.balance ?? 0);
     const users = await this.prisma.user.findMany({ where: { active: true }, include: { branch: true }, orderBy: [{ role: 'asc' }, { name: 'asc' }] });
     const cash = users.filter((u) => u.role !== 'ACCOUNTANT' && (owner || (u.role !== 'OWNER' && !u.branch?.isMaster))).map((u) => ({ userId: u.id, name: u.name, role: u.role, branch: u.branch?.name ?? null, cash: b('cash:' + u.id) }));
-    if (a.role === 'ACCOUNTANT') return { jazz: b('jazz'), bank: b('bank') };
+    if (a.role === 'ACCOUNTANT') return { jazz: b('jazz'), bank: b('bank'), paymentNotices: await this.prisma.paymentNotice.count({ where: { status: 'OPEN' } }) };
     const today = todayPk();
     const route = await this.deliveries.route(a, today);
     const [customers, returns, deact, moves, handovers] = await Promise.all([
@@ -30,10 +30,12 @@ export class DashboardController {
       this.prisma.handover.count({ where: { status: 'OPEN', ...(owner ? {} : { toUserId: a.id }) } }),
     ]);
     const noqr = (await this.deliveries.unallocated()).length;
+    const complaints = await this.prisma.complaint.count({ where: { status: 'OPEN' } });
+    const storeOrders = await this.prisma.storeOrder.count({ where: { status: 'OPEN' } });
     const txToday = await this.prisma.transaction.findMany({ where: { postingDate: toDbDate(today), status: 'POSTED', method: 'cash', type: { in: ['sale', 'payment', 'counterSale', 'noqrSale', 'rental'] } } });
     return {
       date: today, cash, ...(owner ? { jazz: b('jazz'), bank: b('bank') } : {}), noqrCash: -b('noqr'),
-      approvals: { customers, returns, noqr, handovers, moves, deactivations: deact, total: customers + returns + noqr + handovers + moves + deact },
+      approvals: { customers, returns, noqr, handovers, moves, deactivations: deact, complaints, total: customers + returns + noqr + handovers + moves + deact + complaints }, storeOrders,
       today: { stops: route.stops.length, delivered: route.stops.filter((s) => s.status === 'delivered').length, pending: route.stops.filter((s) => s.status === 'pending').length, notDelivered: route.stops.filter((s) => s.status === 'not-delivered').length, cashCollected: txToday.reduce((s, t) => s + (t.amount ?? 0), 0) },
     };
   }

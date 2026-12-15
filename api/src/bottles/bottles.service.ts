@@ -5,6 +5,7 @@ import { fromDbDate, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { PricingService } from '../setup/pricing.service';
 import { LedgerService } from '../ledger/ledger.service';
+import { NotifyService } from '../notify/notify.service';
 
 type Move = { id: string; postingDate: Date; createdAt: Date; kind: string; qty: number; approvedQty: number | null; depositRelease: number | null; status: string; transactionId: string | null; note: string | null };
 
@@ -22,7 +23,7 @@ export function effectiveQty(m: Pick<Move, 'qty' | 'approvedQty' | 'status'>): n
  */
 @Injectable()
 export class BottlesService {
-  constructor(private prisma: PrismaService, private pricing: PricingService, private ledger: LedgerService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private pricing: PricingService, private ledger: LedgerService, private audit: AuditService, private notify: NotifyService) {}
 
   async moves(customerId: string, db: Db = this.prisma): Promise<Move[]> {
     return db.bottleMove.findMany({ where: { customerId }, orderBy: [{ postingDate: 'asc' }, { createdAt: 'asc' }] }) as any;
@@ -128,6 +129,7 @@ export class BottlesService {
         decidedAt: new Date(), decidedById: actor.id, decidedReason: why || null } });
       await this.audit.log(actor, (editing ? 'Bottle return changed · ' : '') + (qty > 0 ? 'Bottle return approved' : 'Bottle return rejected'),
         `${m.customer.number} · ${m.customer.name} · ${m.customer.phone} · ${qty} of ${max} bottles · deposit PKR ${qty > 0 ? p.amount : 0}`, why || null, { carries: p.carries }, db);
+      if (qty > 0 && !editing) await this.notify.notify(m.customerId, 'rental', `${qty} × 19L bottle return accepted · deposit PKR ${p.amount} credited`, db);
     });
     return { status: qty > 0 ? 'POSTED' : 'REJECTED', ...(await this.preview(moveId, qty, amount ?? null)) };
   }
