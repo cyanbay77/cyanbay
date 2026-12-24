@@ -73,6 +73,12 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
           ),
+          ListenableBuilder(
+            listenable: Outbox.i,
+            builder: (_, __) => Outbox.i.others == 0
+                ? const SizedBox.shrink()
+                : Card(child: ListTile(leading: const Icon(Icons.person_outline), title: Text('${Outbox.i.others} unsent from another rider'), subtitle: const Text('They are sent when that rider signs in on this phone'))),
+          ),
           summary.when(
             data: (s) => Card(
               child: Padding(

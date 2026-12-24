@@ -12,16 +12,19 @@ enum _Mode { welcome, signIn, signUp, code, ownPassword }
 /// A customer added by the owner signs in with a temporary password, then chooses their own.
 /// Layout follows Figma "Login & Registration — Redesign v2": a teal hero with the logo, and a white sheet below.
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  /// Why the customer is here again (the session ended). Opens on Sign in.
+  final String? notice;
+  const AuthScreen({super.key, this.notice});
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  _Mode mode = _Mode.welcome;
+  late _Mode mode = widget.notice == null ? _Mode.welcome : _Mode.signIn;
   final phone = TextEditingController(), password = TextEditingController(), name = TextEditingController(), address = TextEditingController(), code = TextEditingController(), newPw = TextEditingController(), repeatPw = TextEditingController();
   bool busy = false;
-  String? error, info;
+  String? error;
+  late String? info = widget.notice;
 
   Future<void> _run(Future<void> Function() f) async {
     setState(() { busy = true; error = null; });

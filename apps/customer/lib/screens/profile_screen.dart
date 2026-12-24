@@ -65,6 +65,8 @@ class ProfileScreen extends ConsumerWidget {
     final acc = ref.watch(accountProvider);
     final home = ref.watch(homeProvider).valueOrNull;
     final bottles = ref.watch(bottlesProvider).valueOrNull;
+    // always on the page, also when the profile cannot be loaded
+    final signOutRow = _Action('Sign out', danger: true, onTap: () => signOut(context, ref));
     final name = (acc.valueOrNull?['name'] ?? (home?['customer'] as Map?)?['name'] ?? '') as String;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
@@ -76,8 +78,14 @@ class ProfileScreen extends ConsumerWidget {
             child: RefreshIndicator(
               onRefresh: () async => refreshAll(ref),
               child: acc.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [Text('$e')]),
+                loading: () => ListView(padding: const EdgeInsets.all(16), children: [
+                  const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+                  _Section('Help and settings', [signOutRow]),
+                ]),
+                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [
+                  Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: LoadError(e, busy: acc.isLoading, onRetry: () => refreshAll(ref))),
+                  _Section('Help and settings', [signOutRow]),
+                ]),
                 data: (a) {
                   final p = Map<String, dynamic>.from(a['prices'] ?? {});
                   final area = a['area'] as Map?;
@@ -119,7 +127,7 @@ class ProfileScreen extends ConsumerWidget {
                       _Action('I paid by JazzCash or bank', sub: 'Pay to Cyan Bay, then tell us here. Helpline $helpline', onTap: () => reportPayment(context)),
                       _Action('Report a problem', onTap: () => _complain(context)),
                       _Action('Change password', sub: 'With your current password', onTap: () => _password(context)),
-                      _Action('Sign out', danger: true, onTap: () => signOut(context, ref)),
+                      signOutRow,
                     ]),
                   ]);
                 },
