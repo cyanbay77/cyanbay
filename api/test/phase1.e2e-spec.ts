@@ -59,12 +59,23 @@ describe('Phase 1: foundation', () => {
     expect(me.body.role).toBe('OWNER');
   });
 
-  it('wrong password is refused; refresh tokens work once', async () => {
+  it('wrong password is refused; a used refresh token can be repeated only for a short time', async () => {
     await http.post('/auth/staff/login').send({ phone: '03000000000', password: 'nope' }).expect(401);
     const r = await http.post('/auth/staff/login').send({ phone: '+92 300 0000000', password: 'owner-pass' }).expect(200);
     const n = await http.post('/auth/refresh').send({ refreshToken: r.body.refreshToken }).expect(200);
     expect(n.body.accessToken).toBeTruthy();
+    // the reply may be lost on a weak signal: the same token can be repeated for a short time, not longer
+    const again = await http.post('/auth/refresh').send({ refreshToken: r.body.refreshToken }).expect(200);
+    await http.get('/auth/me').set(auth(again.body.accessToken)).expect(200);
+    await prisma.refreshToken.updateMany({ where: { usedAt: { not: null } }, data: { usedAt: new Date(Date.now() - 6 * 60e3) } });
     await http.post('/auth/refresh').send({ refreshToken: r.body.refreshToken }).expect(401);
+    // signing out also stops the token before the current one; another device stays signed in
+    const other = (await http.post('/auth/staff/login').send({ phone: '03000000000', password: 'owner-pass' }).expect(200)).body.refreshToken;
+    const last = (await http.post('/auth/refresh').send({ refreshToken: n.body.refreshToken }).expect(200)).body.refreshToken;
+    await http.post('/auth/logout').send({ refreshToken: last }).expect(200);
+    await http.post('/auth/refresh').send({ refreshToken: last }).expect(401);
+    await http.post('/auth/refresh').send({ refreshToken: n.body.refreshToken }).expect(401);
+    await http.post('/auth/refresh').send({ refreshToken: other }).expect(200);
   });
 
   it('owner adds staff; they set their password by SMS code', async () => {

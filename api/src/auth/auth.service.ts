@@ -11,6 +11,7 @@ import { AccountsService } from '../ledger/accounts.service';
 
 const ACCESS_TTL = '15m';
 const REFRESH_DAYS = 30;
+const REPEAT_MINUTES = 5; // a used refresh token still works this long, for a phone that never got the reply
 const OTP_MINUTES = 5;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_MAX_PER_15MIN = 3;
@@ -165,10 +166,12 @@ export class AuthService {
   }
 
   // ------------------------------------------------------------ tokens
+  /** Renews a session. The token is used up, but may be repeated for REPEAT_MINUTES after its first use unless the person signed out. */
   async refresh(token: string) {
     const rt = await this.prisma.refreshToken.findUnique({ where: { tokenHash: this.sha(String(token || '')) } });
-    if (!rt || rt.revokedAt || rt.expiresAt < new Date()) throw new UnauthorizedException('Sign in again.');
-    await this.prisma.refreshToken.update({ where: { id: rt.id }, data: { revokedAt: new Date() } }); // one use only
+    const tooLate = rt?.usedAt && rt.usedAt.getTime() < Date.now() - REPEAT_MINUTES * 60e3;
+    if (!rt || rt.revokedAt || tooLate || rt.expiresAt < new Date()) throw new UnauthorizedException('Sign in again.');
+    await this.prisma.refreshToken.updateMany({ where: { id: rt.id, usedAt: null }, data: { usedAt: new Date() } }); // a repeat does not extend the time
     if (rt.subjectType === 'staff') {
       const u = await this.prisma.user.findUnique({ where: { id: rt.subjectId } });
       if (!u?.active) throw new UnauthorizedException('This account is not active.');
@@ -180,7 +183,9 @@ export class AuthService {
   }
 
   async logout(token: string) {
-    await this.prisma.refreshToken.updateMany({ where: { tokenHash: this.sha(String(token || '')), revokedAt: null }, data: { revokedAt: new Date() } });
+    const rt = await this.prisma.refreshToken.findUnique({ where: { tokenHash: this.sha(String(token || '')) } });
+    // with it go the person's used tokens, so the one before this cannot be repeated after signing out
+    if (rt) await this.prisma.refreshToken.updateMany({ where: { subjectType: rt.subjectType, subjectId: rt.subjectId, revokedAt: null, OR: [{ id: rt.id }, { usedAt: { not: null } }] }, data: { revokedAt: new Date() } });
     return { ok: true };
   }
 

@@ -73,11 +73,13 @@ describe('Temporary customer passwords', () => {
 
   it('only the owner resets; the old password and sessions stop; it expires', async () => {
     const s = (await login('my-own-3').expect(200)).body;
+    const next = (await http.post('/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200)).body;
     await http.post(`/customers/${id}/temporary-password`).set(auth(admin)).expect(403);
     await http.post(`/customers/${id}/temporary-password`).set(auth(s.accessToken)).expect(403);
     const t = (await http.post(`/customers/${id}/temporary-password`).set(auth(owner)).expect(201)).body.temporaryPassword;
     await login('my-own-3').expect(401);
-    await http.post('/auth/refresh').send({ refreshToken: s.refreshToken }).expect(401);
+    await http.post('/auth/refresh').send({ refreshToken: s.refreshToken }).expect(401); // used a moment ago, but the reset ends it
+    await http.post('/auth/refresh').send({ refreshToken: next.refreshToken }).expect(401);
     await prisma.customer.update({ where: { id }, data: { tempPasswordUntil: new Date(Date.now() - 1000) } });
     expect((await login(t).expect(403)).body.error).toBe('TEMP_PASSWORD_EXPIRED');
     await first(t, 'my-own-4').expect(403);
