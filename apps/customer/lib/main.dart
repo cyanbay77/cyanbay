@@ -5,6 +5,7 @@ import 'config.dart';
 import 'push.dart';
 import 'screens/auth_screen.dart';
 import 'screens/shell.dart';
+import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +30,7 @@ class CustomerApp extends StatelessWidget {
         inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder(), filled: true, fillColor: Colors.white),
         filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(48, 52), textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
       ),
-      home: Session.signedIn ? const Shell() : const AuthScreen(),
+      home: SplashScreen(next: Session.signedIn ? const Shell() : const AuthScreen()),
     );
   }
 }

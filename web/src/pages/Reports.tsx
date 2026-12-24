@@ -1,33 +1,23 @@
-import { ReactNode, useState } from 'react';
-import { Alert, Badge, Button, Group, NumberInput, ScrollArea, Select, SegmentedControl, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
+import { useState } from 'react';
+import { Alert, Anchor, Badge, Button, Group, NumberInput, ScrollArea, Select, SegmentedControl, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { dateLabel, pkr, signed, todayPk } from '../format';
-import { Card, DataTable, Empty, Page, Stat, StatusBadge, confirmAction, downloadCsv, fail, ok } from '../components/ui';
-
-const nf = new Intl.NumberFormat('en-US');
-const num = (v: number) => nf.format(Math.round(v ?? 0));
-const money = (v: number) => (v < 0 ? '(' + nf.format(-v) + ')' : nf.format(v)); // accounting style: brackets for negatives
-const monthLabel = (m: string) => new Date(m + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
-const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
-const thisMonth = () => todayPk().slice(0, 7);
-const prevMonth = (m: string, k = 1) => { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 - k, 1)); return d.toISOString().slice(0, 7); };
-const lastDay = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
+import { addDays, dateLabel, dayLabel, depositText, lastDay, monthLabel, num, pkr, prevMonth, signed, thisMonth, todayPk } from '../format';
+import { Bar, Card, Csv, CustomerLink, DataTable, Empty, Page, R, Stat, StatusBadge, Th, fail, ok } from '../components/ui';
 
 const TABS = [
   { value: 'month-end', label: 'Month-end', owner: true },
-  { value: 'pnl', label: 'Profit & loss', owner: true },
-  { value: 'cashflow', label: 'Cash flow', owner: true },
-  { value: 'water', label: 'Water sold' },
   { value: 'branches', label: 'Branches' },
   { value: 'areas', label: 'Service areas' },
   { value: 'balances', label: 'Customer balances' },
   { value: 'segments', label: 'Customer segments' },
+  { value: 'plan', label: 'Delivery plan' },
+  { value: 'deactivated', label: 'Deactivated customers' },
 ];
 
-/** Reports by posting date (Pakistan dates). P&L, cash flow and month-end: owner only. The admin never sees the Master branch. */
+/** Reports by posting date (Pakistan dates). Month-end: owner only; profit and loss, cash flow and litres sold have their own pages. The admin never sees the Master branch. */
 export default function Reports() {
   const { me } = useAuth();
   const owner = me!.role === 'OWNER';
@@ -40,12 +30,11 @@ export default function Reports() {
       <Tabs value={cur} onChange={(v) => nav('/reports/' + v)} keepMounted={false}>
         <Tabs.List>{tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}</Tabs.List>
         <Tabs.Panel value="month-end" pt="md"><MonthEnd /></Tabs.Panel>
-        <Tabs.Panel value="pnl" pt="md"><Pnl /></Tabs.Panel>
-        <Tabs.Panel value="cashflow" pt="md"><CashFlow /></Tabs.Panel>
-        <Tabs.Panel value="water" pt="md"><Water /></Tabs.Panel>
         <Tabs.Panel value="branches" pt="md"><Branches /></Tabs.Panel>
         <Tabs.Panel value="areas" pt="md"><Areas /></Tabs.Panel>
         <Tabs.Panel value="balances" pt="md"><Balances /></Tabs.Panel>
+        <Tabs.Panel value="plan" pt="md"><DeliveryPlan /></Tabs.Panel>
+        <Tabs.Panel value="deactivated" pt="md"><Deactivated /></Tabs.Panel>
         <Tabs.Panel value="segments" pt="md"><Segments owner={owner} /></Tabs.Panel>
       </Tabs>
     </Page>
@@ -77,32 +66,6 @@ function usePeriod() {
   return { from, to, picker };
 }
 
-const Csv = ({ name, rows }: { name: string; rows: () => Record<string, unknown>[] }) => <Button variant="default" size="sm" onClick={() => downloadCsv(name, rows())}>Export CSV</Button>;
-const Bar = ({ children }: { children: ReactNode }) => <Group justify="space-between" wrap="wrap" align="end">{children}</Group>;
-const R = ({ children, b }: { children: ReactNode; b?: boolean }) => <Table.Td ta="right" fw={b ? 700 : undefined} style={{ whiteSpace: 'nowrap' }}>{children}</Table.Td>;
-
-/** A table with months as columns (P&L, cash flow). */
-function MonthTable({ months, sections }: { months: string[]; sections: { title?: string; rows: { label: ReactNode; values: number[]; total?: number; bold?: boolean; color?: string }[] }[] }) {
-  return (
-    <ScrollArea>
-      <Table striped withTableBorder miw={300 + months.length * 110} verticalSpacing={6}>
-        <Table.Thead><Table.Tr><Table.Th miw={240}></Table.Th>{months.map((m) => <Table.Th key={m} ta="right">{monthLabel(m)}</Table.Th>)}{months.length > 1 && <Table.Th ta="right">Total</Table.Th>}</Table.Tr></Table.Thead>
-        <Table.Tbody>
-          {sections.map((s, i) => [
-            s.title ? <Table.Tr key={'h' + i}><Table.Td colSpan={months.length + 2}><Text fw={700} size="sm" c="teal.8">{s.title}</Text></Table.Td></Table.Tr> : null,
-            ...s.rows.map((r, j) => (
-              <Table.Tr key={i + '-' + j}>
-                <Table.Td fw={r.bold ? 700 : undefined}>{r.label}</Table.Td>
-                {r.values.map((v, k) => <R key={k} b={r.bold}><Text span inherit c={r.color ?? (v < 0 ? 'red.7' : undefined)}>{money(v)}</Text></R>)}
-                {months.length > 1 && <R b>{r.total == null ? '' : money(r.total)}</R>}
-              </Table.Tr>)),
-          ])}
-        </Table.Tbody>
-      </Table>
-    </ScrollArea>
-  );
-}
-
 // ------------------------------------------------------------------ month-end
 
 function MonthEnd() {
@@ -131,7 +94,7 @@ function MonthEnd() {
             </Table.Tbody>
           </Table>
         </Card>
-        {data.openDays.length > 0 && <Card><Text fw={600} mb={4}>Days not closed</Text>{data.openDays.map((o: any) => <Text key={o.role} size="sm">{o.name}: {o.dates.map(dateLabel).join(', ')}</Text>)}</Card>}
+        {data.openDays.length > 0 && <Card><Text fw={600} mb={4}>Days not closed</Text>{data.openDays.map((o: any) => <Text key={o.role} size="sm">{o.name}: {o.dates.map((d: string, i: number) => <span key={d}>{i > 0 && ', '}<Anchor component={Link} to={'/day-close?date=' + d} size="sm">{dateLabel(d)}</Anchor></span>)}</Text>)}</Card>}
         <SimpleGrid cols={{ base: 1, sm: 3 }}>
           <Stat label="Revenue" value={pkr(data.pnl.totals.revenueTotal)} />
           <Stat label="Expenses" value={pkr(data.pnl.totals.expensesTotal)} />
@@ -152,141 +115,12 @@ function MonthEnd() {
   );
 }
 
-// ------------------------------------------------------------------ P&L
-
-function Pnl() {
-  const [to, setTo] = useState(thisMonth());
-  const [from, setFrom] = useState(prevMonth(thisMonth(), 5));
-  const { data } = useQuery({ queryKey: ['pnl', from, to], queryFn: () => api('/reports/pnl', { query: { from, to } }), enabled: from <= to });
-  return (
-    <Stack>
-      <Bar>
-        <Group><TextInput type="month" label="From" value={from} max={to} onChange={(e) => setFrom(e.currentTarget.value)} /><TextInput type="month" label="To" value={to} max={thisMonth()} onChange={(e) => setTo(e.currentTarget.value)} /></Group>
-        {data && <Csv name={`pnl-${from}-to-${to}`} rows={() => [
-          ...data.revenue.map((r: any) => ({ Section: 'Revenue', Line: r.name, ...Object.fromEntries(data.months.map((m: string, i: number) => [m, r.values[i]])), Total: r.total })),
-          { Section: 'Revenue', Line: 'Total revenue', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.totals.revenue[i]])), Total: data.totals.revenueTotal },
-          ...data.expenses.map((r: any) => ({ Section: 'Expenses', Line: r.name, ...Object.fromEntries(data.months.map((m: string, i: number) => [m, r.values[i]])), Total: r.total })),
-          { Section: 'Expenses', Line: 'Total expenses', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.totals.expenses[i]])), Total: data.totals.expensesTotal },
-          { Section: '', Line: 'Net profit', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.totals.net[i]])), Total: data.totals.netTotal },
-        ]} />}
-      </Bar>
-      {data && <>
-        <MonthTable months={data.months} sections={[
-          { title: 'Revenue', rows: [...data.revenue.map((r: any) => ({ label: r.name, values: r.values, total: r.total })), { label: 'Total revenue', values: data.totals.revenue, total: data.totals.revenueTotal, bold: true }] },
-          { title: 'Expenses', rows: [...data.expenses.map((r: any) => ({ label: r.name, values: r.values, total: r.total })), { label: 'Total expenses', values: data.totals.expenses, total: data.totals.expensesTotal, bold: true }] },
-          { rows: [{ label: 'Net profit (loss)', values: data.totals.net, total: data.totals.netTotal, bold: true }] },
-        ]} />
-        <Text size="xs" c="dimmed">By posting date. Revenue is billed when water is delivered or sold (not when cash comes in). Deposits are not revenue: they are held for the customer. Store items paid with points are not revenue.</Text>
-      </>}
-    </Stack>
-  );
-}
-
-// ------------------------------------------------------------------ cash flow
-
-function CashFlow() {
-  const [to, setTo] = useState(thisMonth());
-  const { data } = useQuery({ queryKey: ['cashflow', to], queryFn: () => api('/reports/cashflow', { query: { to } }) });
-  const sections = data ? ['Money in', 'Money out', 'Owner', 'Other'].map((s) => ({ s, rows: data.rows.filter((r: any) => r.section === s) })).filter((x) => x.rows.length) : [];
-  return (
-    <Stack>
-      <Bar>
-        <TextInput type="month" label="12 months ending" value={to} max={thisMonth()} onChange={(e) => setTo(e.currentTarget.value)} />
-        {data && <Csv name={`cash-flow-to-${to}`} rows={() => [
-          { Line: 'Opening cash', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.opening[i]])) },
-          ...data.rows.map((r: any) => ({ Line: `${r.section}: ${r.label}`, ...Object.fromEntries(data.months.map((m: string, i: number) => [m, r.values[i]])) })),
-          { Line: 'Net change', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.net[i]])) },
-          { Line: 'Closing cash', ...Object.fromEntries(data.months.map((m: string, i: number) => [m, data.closing[i]])) },
-        ]} />}
-      </Bar>
-      {data && <>
-        <MonthTable months={data.months} sections={[
-          { rows: [{ label: 'Opening cash, JazzCash and bank', values: data.opening, bold: true, color: 'inherit' }] },
-          ...sections.map((x) => ({ title: x.s, rows: x.rows.map((r: any) => ({ label: r.label, values: r.values, total: r.total })) })),
-          { rows: [{ label: 'Net change', values: data.net, total: data.net.reduce((s: number, v: number) => s + v, 0), bold: true }, { label: 'Closing cash, JazzCash and bank', values: data.closing, bold: true, color: 'inherit' }] },
-        ]} />
-        <Text size="xs" c="dimmed">All cash with people and branches, JazzCash and bank together, so handovers and transfers between them cancel out. Brackets = money out.</Text>
-      </>}
-    </Stack>
-  );
-}
-
-// ------------------------------------------------------------------ water sold + meter
-
-function Water() {
-  const { me } = useAuth();
-  const { from, to, picker } = usePeriod();
-  const [group, setGroup] = useState('day');
-  const [branch, setBranch] = useState<string | null>(null);
-  const branches = useQuery({ queryKey: ['branches'], queryFn: () => api<any[]>('/setup/branches') });
-  const { data } = useQuery({ queryKey: ['water', from, to, group, branch], queryFn: () => api('/reports/water', { query: { from, to, group, branch } }) });
-  const visibleBranches = (branches.data ?? []).filter((b) => me!.role === 'OWNER' || !b.isMaster);
-  const t = data?.total;
-  return (
-    <Stack>
-      <Bar>
-        <Group align="end">{picker}<Select w={170} placeholder="All branches" clearable value={branch} onChange={setBranch} data={visibleBranches.map((b) => ({ value: b.id, label: b.name }))} /></Group>
-        {data && <Csv name={`water-sold-${from}-to-${to}`} rows={() => data.periods.map((p: any) => ({ [group === 'month' ? 'Month' : 'Date']: p.period, '19L bottles': p.r19, '13L bottles': p.r13, 'Open water (L)': p.openL, 'Total litres': p.litres, 'Off-day charges': p.offday, Revenue: p.revenue }))} />}
-      </Bar>
-      {t && <SimpleGrid cols={{ base: 2, sm: 5 }}>
-        <Stat label="19L bottles" value={num(t.r19)} /><Stat label="13L bottles" value={num(t.r13)} /><Stat label="Open water" value={num(t.openL) + ' L'} />
-        <Stat label="Total litres" value={num(t.litres) + ' L'} /><Stat label="Revenue" value={pkr(t.revenue)} sub={t.offday ? `incl. off-day charges ${pkr(t.offday)}` : undefined} />
-      </SimpleGrid>}
-      {data && <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Card><Text fw={600} mb="xs">By channel</Text><Figures rows={data.channels.map((c: any) => ({ ...c, label: c.channel }))} /></Card>
-        <Card><Text fw={600} mb="xs">By branch</Text><Figures rows={data.branches.map((c: any) => ({ ...c, label: c.branch }))} /></Card>
-      </SimpleGrid>}
-      {data && <Card>
-        <Group justify="space-between" mb="xs"><Text fw={600}>{group === 'month' ? 'By month' : 'By day'}</Text><SegmentedControl size="xs" value={group} onChange={setGroup} data={[{ value: 'day', label: 'Days' }, { value: 'month', label: 'Months' }]} /></Group>
-        {data.periods.length ? <Figures rows={data.periods.map((p: any) => ({ ...p, label: group === 'month' ? monthLabel(p.period) : dateLabel(p.period) }))} /> : <Empty>No sales in this period.</Empty>}
-      </Card>}
-      <Meter branches={visibleBranches} check={data?.meter ?? []} />
-      <Text size="xs" c="dimmed">Deliveries are counted at the customer's service-area branch, counter sales at the branch, no-QR sales at the rider's branch. A no-QR sale's revenue shows once it is allocated to a customer.</Text>
-    </Stack>
-  );
-}
-
 function Figures({ rows }: { rows: { label: string; r19: number; r13: number; openL: number; litres: number; revenue: number }[] }) {
   return (
     <ScrollArea><Table striped verticalSpacing={4} miw={520}>
       <Table.Thead><Table.Tr><Table.Th></Table.Th><Table.Th ta="right">19L</Table.Th><Table.Th ta="right">13L</Table.Th><Table.Th ta="right">Open (L)</Table.Th><Table.Th ta="right">Litres</Table.Th><Table.Th ta="right">Revenue</Table.Th></Table.Tr></Table.Thead>
       <Table.Tbody>{rows.map((r) => <Table.Tr key={r.label}><Table.Td>{r.label}</Table.Td><R>{num(r.r19)}</R><R>{num(r.r13)}</R><R>{num(r.openL)}</R><R>{num(r.litres)}</R><R>{num(r.revenue)}</R></Table.Tr>)}</Table.Tbody>
     </Table></ScrollArea>
-  );
-}
-
-function Meter({ branches, check }: { branches: any[]; check: any[] }) {
-  const { me } = useAuth();
-  const qc = useQueryClient();
-  const withMeter = branches.filter((b) => b.hasMeter);
-  const [branchId, setBranchId] = useState<string | null>(withMeter[0]?.id ?? null);
-  const [date, setDate] = useState(todayPk());
-  const [reading, setReading] = useState<number | ''>('');
-  const list = useQuery({ queryKey: ['meter', branchId], queryFn: () => api<any[]>('/reports/meter', { query: { branch: branchId } }), enabled: !!branchId });
-  const save = () => confirmAction('Save meter reading?', `${withMeter.find((b) => b.id === branchId)?.name} · ${dateLabel(date)} · ${num(Number(reading))} L`, 'Save', async () => {
-    try { await api('/reports/meter', { body: { branchId, date, reading } }); ok('Reading saved.'); setReading(''); qc.invalidateQueries({ queryKey: ['meter'] }); qc.invalidateQueries({ queryKey: ['water'] }); } catch (e) { fail(e); }
-  }, false);
-  return (
-    <Card>
-      <Text fw={600}>Meter check (information only)</Text>
-      <Text size="xs" c="dimmed" mb="sm">Litres on the meter between two readings vs litres sold at that branch. Flagged when the difference is above the branch's allowed loss.</Text>
-      {check.length ? (
-        <ScrollArea><Table striped verticalSpacing={4} miw={700} mb="md">
-          <Table.Thead><Table.Tr><Table.Th>Branch</Table.Th><Table.Th>Between</Table.Th><Table.Th ta="right">Meter (L)</Table.Th><Table.Th ta="right">Sold (L)</Table.Th><Table.Th ta="right">Difference</Table.Th><Table.Th></Table.Th></Table.Tr></Table.Thead>
-          <Table.Tbody>{check.map((c, i) => (
-            <Table.Tr key={i}><Table.Td>{c.branch}</Table.Td><Table.Td>{dateLabel(c.from)} → {dateLabel(c.to)}</Table.Td><R>{num(c.metered)}</R><R>{num(c.sold)}</R><R>{signed(c.diff)} L · {c.pct}%</R>
-              <Table.Td>{c.flagged ? <StatusBadge color="red">Above {c.allowedPct}%</StatusBadge> : <StatusBadge color="teal">Within {c.allowedPct}%</StatusBadge>}</Table.Td></Table.Tr>))}
-          </Table.Tbody>
-        </Table></ScrollArea>
-      ) : <Text size="sm" c="dimmed" mb="md">Needs two readings at a branch; the second one in this period.</Text>}
-      {withMeter.length > 0 && <Group align="end" wrap="wrap">
-        <Select label="Branch" w={180} value={branchId} onChange={setBranchId} data={withMeter.map((b) => ({ value: b.id, label: b.name }))} />
-        <TextInput type="date" label="Date" value={date} max={todayPk()} onChange={(e) => setDate(e.currentTarget.value)} disabled={me!.role === 'BRANCH_REP'} />
-        <NumberInput label="Meter reading (L)" w={180} value={reading} min={0} thousandSeparator="," onChange={(v) => setReading(v === '' ? '' : Number(v))} />
-        <Button disabled={!branchId || reading === ''} onClick={save}>Save</Button>
-      </Group>}
-      {(list.data ?? []).length > 0 && <Text size="xs" c="dimmed" mt="sm">Recent readings: {(list.data ?? []).slice(0, 6).map((r) => `${dateLabel(r.date)} ${num(r.reading)} L`).join(' · ')}</Text>}
-    </Card>
   );
 }
 
@@ -436,5 +270,52 @@ function SegmentRules({ current, done }: { current: Record<string, number>; done
       </SimpleGrid>
       <Group mt="md"><Button onClick={async () => { try { await api('/reports/segments/settings', { method: 'PUT', body: v }); ok('Segment rules saved.'); qc.invalidateQueries({ queryKey: ['segments'] }); done(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={done}>Back</Button></Group>
     </Card>
+  );
+}
+
+// ------------------------------------------------------------------ delivery plan
+
+/** The round for a day, per service area and rider, ready to print. */
+function DeliveryPlan() {
+  const [date, setDate] = useState(addDays(todayPk(), 1));
+  const [area, setArea] = useState<string | null>(null);
+  const { data } = useQuery({ queryKey: ['plan', date], queryFn: () => api('/reports/delivery-plan', { query: { date } }), enabled: !!date });
+  const areas: any[] = (data?.areas ?? []).filter((a: any) => !area || a.id === area), stops = areas.reduce((s, a) => s + a.stops.length, 0), bottles = areas.reduce((s, a) => s + a.stops.reduce((n: number, c: any) => n + (c.booked || c.usual || 0), 0), 0);
+  return (
+    <Stack>
+      <Group className="no-print" justify="space-between" align="flex-end">
+        <Group align="flex-end"><TextInput type="date" label="Delivery day" value={date} onChange={(e) => setDate(e.currentTarget.value)} /><Select label="Service area" placeholder="All" clearable w={220} value={area} onChange={setArea} data={(data?.areas ?? []).map((a: any) => ({ value: a.id, label: a.name }))} /></Group>
+        <Group><Csv name={`delivery-plan-${date}`} rows={() => areas.flatMap((a) => a.stops.map((c: any, i: number) => ({ Area: a.name, Rider: a.rider ?? '', '#': i + 1, Customer: c.name, Number: c.number, Address: c.address ?? '', Phone: c.phone, 'Usual 19L': c.usual ?? '', 'Booked 19L': c.booked ?? '', 'Due PKR': c.due })))} /><Button disabled={!stops} onClick={() => window.print()}>Print</Button></Group>
+      </Group>
+      <Text fw={600}>{date ? dayLabel(date) : ''} · {stops} stop{stops === 1 ? '' : 's'} · about {num(bottles)} bottles</Text>
+      {areas.map((a) => <Card key={a.id} p="sm"><div className="keep-together">
+        <Text fw={700}>{a.name} · {a.rider ? 'Rider ' + a.rider : 'No rider'}</Text><Text size="xs" c="dimmed" mb="xs">{a.branch ? a.branch + ' · ' : ''}{a.stops.length} stop{a.stops.length === 1 ? '' : 's'}</Text></div>
+        <ScrollArea><Table striped verticalSpacing={5} fz="sm" miw={680}>
+          <Table.Thead><Table.Tr><Th>#</Th><Th>Customer</Th><Th>Address</Th><Th>Phone</Th><Th right>Usual 19L</Th><Th right>Due (PKR)</Th></Table.Tr></Table.Thead>
+          <Table.Tbody>{a.stops.map((c: any, i: number) => <Table.Tr key={c.id}><Table.Td>{i + 1}</Table.Td><Table.Td><CustomerLink c={c} /></Table.Td><Table.Td>{c.address || '–'}</Table.Td><Table.Td style={{ whiteSpace: 'nowrap' }}>{c.phone}</Table.Td><R>{c.usual || '–'}{c.booked ? <Text size="xs" c="orange.8">booked {c.booked}</Text> : null}</R><R>{c.due > 0 ? num(c.due) : '–'}</R></Table.Tr>)}</Table.Tbody>
+        </Table></ScrollArea>
+      </Card>)}
+      {data && !stops && <Empty>No deliveries planned for this day.</Empty>}
+    </Stack>
+  );
+}
+
+// ------------------------------------------------------------------ deactivated customers
+
+function Deactivated() {
+  const nav = useNavigate();
+  const { data = [] } = useQuery({ queryKey: ['deactivated'], queryFn: () => api<any[]>('/reports/deactivated') });
+  const held = data.reduce((s, c) => s + c.bottles, 0), owed = data.reduce((s, c) => s + Math.max(0, c.water), 0);
+  return (
+    <Stack>
+      <Bar><Text fw={600}>{num(data.length)} deactivated · {num(held)} bottles still with them · water owed {pkr(owed)}</Text>
+        <Csv name={`deactivated-customers-${todayPk()}`} rows={() => data.map((c) => ({ Customer: c.name, Number: c.number, Phone: c.phone, Area: c.area ?? '', '19L on rent': c.bottles, 'Water balance': c.water, 'Deposit (due + / refundable -)': c.depositDue, Balance: c.balance, Deactivated: c.deactivatedOn ?? '', By: c.by ?? '', Reason: c.reason ?? '' }))} /></Bar>
+      <DataTable data={data} empty="No deactivated customers." onRow={(c: any) => nav('/customers/' + c.id)} columns={[
+        { header: 'Customer', accessorKey: 'name', cell: (c) => <><Text size="sm" fw={600}>{c.getValue()}</Text><Text size="xs" c="dimmed">{c.row.original.number}</Text></> },
+        { header: 'Phone', accessorKey: 'phone' }, { header: 'Area', accessorKey: 'area', cell: (c) => c.getValue() ?? '–' }, { header: '19L on rent', accessorKey: 'bottles' },
+        { header: 'Balance (PKR)', accessorKey: 'balance', cell: (c) => <><Text size="sm" c={c.getValue() > 0 ? 'red.7' : undefined}>{signed(c.getValue())}</Text><Text size="xs" c="dimmed">Water {signed(c.row.original.water)} · deposit {depositText(c.row.original.depositDue).toLowerCase()}</Text></> },
+        { header: 'Deactivated', accessorKey: 'deactivatedOn', cell: (c) => <>{c.getValue() ? dateLabel(c.getValue()) : 'Not recorded'}<Text size="xs" c="dimmed">{[c.row.original.by, c.row.original.reason].filter(Boolean).join(' · ')}</Text></> },
+      ]} />
+    </Stack>
   );
 }

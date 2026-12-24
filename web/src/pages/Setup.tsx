@@ -1,23 +1,30 @@
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { Button, Checkbox, Group, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, patch, post } from '../api';
 import { dateLabel, pkr, roleName, todayPk } from '../format';
 import { Card, Page, StatusBadge, confirmAction, fail, ok } from '../components/ui';
 import { Banners, StoreItems } from './CustomerAppSetup';
+import { DataCheck, ExpenseCategories, LoyaltyPoints, Products, RiderEntries, SalesPeople, useProducts } from './SetupLists';
 
+const code = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** Owner only: staff, service areas (days, rider) and their prices. Changes apply only on Save. */
+const TABS: [string, string, () => ReactNode][] = [
+  ['areas', 'Service areas & prices', Areas], ['products', 'Products', Products], ['store', 'Store items', StoreItems], ['points', 'Loyalty points', LoyaltyPoints], ['banners', 'Customer banners', Banners], ['branches', 'Branches', Branches],
+  ['users', 'Users & access', Users], ['sales', 'Sales people', SalesPeople], ['expenses', 'Expense categories', ExpenseCategories], ['riders', 'Rider entries', RiderEntries], ['data', 'Data', DataCheck],
+];
+
+/** Owner only: everything the rest of the app is built on. Changes apply only on Save. */
 export default function Setup() {
+  const [params, setParams] = useSearchParams();
+  const cur = TABS.find(([v]) => v === params.get('tab'))?.[0] ?? 'areas';
   return (
-    <Page title="Setup">
-      <Tabs defaultValue="users">
-        <Tabs.List><Tabs.Tab value="users">Staff</Tabs.Tab><Tabs.Tab value="areas">Service areas & prices</Tabs.Tab><Tabs.Tab value="banners">Customer banners</Tabs.Tab><Tabs.Tab value="store">Store items & points</Tabs.Tab></Tabs.List>
-        <Tabs.Panel value="users" pt="md"><Users /></Tabs.Panel>
-        <Tabs.Panel value="areas" pt="md"><Areas /></Tabs.Panel>
-        <Tabs.Panel value="banners" pt="md"><Banners /></Tabs.Panel>
-        <Tabs.Panel value="store" pt="md"><StoreItems /></Tabs.Panel>
+    <Page title="Setup" actions={<Button variant="default" component={Link} to="/audit">Audit trail</Button>}>
+      <Tabs value={cur} onChange={(v) => setParams(v ? { tab: v } : {}, { replace: true })} keepMounted={false}>
+        <Tabs.List>{TABS.map(([v, label]) => <Tabs.Tab key={v} value={v}>{label}</Tabs.Tab>)}</Tabs.List>
+        {TABS.map(([v, , Tab]) => <Tabs.Panel key={v} value={v} pt="md"><Tab /></Tabs.Panel>)}
       </Tabs>
     </Page>
   );
@@ -53,41 +60,78 @@ function Areas() {
   const qc = useQueryClient();
   const areas = useQuery({ queryKey: ['areas'], queryFn: () => api<any[]>('/setup/areas') });
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<any[]>('/users') });
+  const branches = useQuery({ queryKey: ['branches'], queryFn: () => api<any[]>('/setup/branches') });
   const [edit, setEdit] = useState<any>(null);
   const [prices, setPrices] = useState<string | null>(null);
   return (
     <Stack>
+      <Group><Button onClick={() => setEdit({ isNew: true, id: '', name: '', branchId: branches.data?.find((b) => !b.isMaster)?.id ?? null, riderId: null, deliveryDays: [], active: true })}>Add service area</Button></Group>
       {(areas.data ?? []).map((a) => (
         <Card key={a.id}><Group justify="space-between">
-          <div><Text fw={600}>{a.name} · {a.branchName}</Text><Text size="sm" c="dimmed">Delivery days: {a.deliveryDays.map((d: number) => DAYS[d]).join(', ') || 'none'} · Rider: {a.rider?.name ?? 'none'}</Text></div>
+          <div><Group gap="xs"><Text fw={600}>{a.name} · {a.branchName}</Text>{!a.active && <StatusBadge color="gray">Off</StatusBadge>}</Group><Text size="sm" c="dimmed">Delivery days: {a.deliveryDays.map((d: number) => DAYS[d]).join(', ') || 'none'} · Rider: {a.rider?.name ?? 'none'}</Text></div>
           <Group><Button variant="default" onClick={() => setEdit({ ...a, riderId: a.rider?.id ?? null })}>Edit</Button><Button variant="default" onClick={() => setPrices(a.id)}>Prices</Button></Group>
         </Group></Card>
       ))}
-      {edit && <Modal opened onClose={() => setEdit(null)} title={'Edit ' + edit.name}><Stack>
+      {edit && <Modal opened onClose={() => setEdit(null)} title={edit.isNew ? 'Add service area' : 'Edit ' + edit.name}><Stack>
+        {edit.isNew && <TextInput label="Code" description="Capital letters and numbers, up to 8. It cannot be changed later." maxLength={8} value={edit.id} onChange={(e) => setEdit({ ...edit, id: code(e.currentTarget.value) })} />}
         <TextInput label="Name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.currentTarget.value })} />
+        <Select label="Branch" allowDeselect={false} value={edit.branchId} onChange={(v) => setEdit({ ...edit, branchId: v })} data={(branches.data ?? []).map((b) => ({ value: b.id, label: b.name }))} />
         <Select label="Rider" clearable value={edit.riderId} onChange={(v) => setEdit({ ...edit, riderId: v })} data={(users.data ?? []).filter((u) => u.role === 'RIDER' && u.active).map((u) => ({ value: u.id, label: u.name }))} />
         <Text size="sm" fw={500}>Delivery days</Text>
         <Group>{DAYS.map((d, i) => <Checkbox key={d} label={d} checked={edit.deliveryDays.includes(i)} onChange={(e) => setEdit({ ...edit, deliveryDays: e.currentTarget.checked ? [...edit.deliveryDays, i].sort() : edit.deliveryDays.filter((x: number) => x !== i) })} />)}</Group>
-        <Group><Button onClick={async () => { try { await patch('/setup/areas/' + edit.id, { name: edit.name, riderId: edit.riderId, deliveryDays: edit.deliveryDays }); ok('Saved.'); setEdit(null); qc.invalidateQueries({ queryKey: ['areas'] }); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={() => setEdit(null)}>Cancel</Button></Group>
+        {!edit.isNew && <Checkbox label="On (its customers are on the delivery round)" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.currentTarget.checked })} />}
+        <Group><Button disabled={!edit.id || edit.name.trim().length < 2 || !edit.branchId} onClick={async () => { const d = { name: edit.name, branchId: edit.branchId, riderId: edit.riderId, deliveryDays: edit.deliveryDays }; try { if (edit.isNew) await post('/setup/areas', { id: edit.id, ...d }); else await patch('/setup/areas/' + edit.id, { ...d, active: edit.active }); ok(edit.isNew ? 'Added. Set its prices next.' : 'Saved.'); setEdit(null); qc.invalidateQueries({ queryKey: ['areas'] }); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={() => setEdit(null)}>Cancel</Button></Group>
       </Stack></Modal>}
-      {prices && <AreaPrices id={prices} onClose={() => setPrices(null)} />}
+      {prices && <PriceSet kind="areas" id={prices} onClose={() => setPrices(null)} />}
     </Stack>
   );
 }
 
-function AreaPrices({ id, onClose }: { id: string; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['area-prices', id], queryFn: () => api(`/setup/areas/${id}/prices`) });
+/** Branches: their counter prices and water meter. */
+function Branches() {
+  const qc = useQueryClient();
+  const branches = useQuery({ queryKey: ['branches'], queryFn: () => api<any[]>('/setup/branches') });
+  const [edit, setEdit] = useState<any>(null);
+  const [prices, setPrices] = useState<string | null>(null);
+  return (
+    <Stack>
+      <Group><Button onClick={() => setEdit({ isNew: true, id: '', name: '', hasMeter: true, meterStart: 0, meterLossPct: 2, active: true })}>Add branch</Button></Group>
+      {(branches.data ?? []).filter((b) => !b.isMaster).map((b) => (
+        <Card key={b.id}><Group justify="space-between">
+          <div><Group gap="xs"><Text fw={600}>{b.name}</Text>{!b.active && <StatusBadge color="gray">Off</StatusBadge>}</Group><Text size="sm" c="dimmed">{b.hasMeter ? `Water meter: up to ${Number(b.meterLossPct)}% difference accepted at the day close` : 'No water meter'}</Text></div>
+          <Group><Button variant="default" onClick={() => setEdit({ ...b, meterLossPct: Number(b.meterLossPct) })}>Edit</Button><Button variant="default" onClick={() => setPrices(b.id)}>Counter prices</Button></Group>
+        </Group></Card>
+      ))}
+      {edit && <Modal opened onClose={() => setEdit(null)} title={edit.isNew ? 'Add branch' : 'Edit ' + edit.name}><Stack>
+        {edit.isNew && <TextInput label="Code" description="Capital letters and numbers, up to 8. It cannot be changed later." maxLength={8} value={edit.id} onChange={(e) => setEdit({ ...edit, id: code(e.currentTarget.value) })} />}
+        <TextInput label="Name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.currentTarget.value })} />
+        <Checkbox label="Has a water meter (the rep reads it when closing the day)" checked={edit.hasMeter} onChange={(e) => setEdit({ ...edit, hasMeter: e.currentTarget.checked })} />
+        {edit.hasMeter && <NumberInput label="Accepted meter difference (% of water sold)" description="Above this the rep must write a reason to close the day." min={0} max={100} decimalScale={2} value={edit.meterLossPct} onChange={(v) => setEdit({ ...edit, meterLossPct: Number(v) || 0 })} />}
+        {edit.isNew && edit.hasMeter && <NumberInput label="Meter reading on the first day (L)" min={0} allowDecimal={false} thousandSeparator="," value={edit.meterStart} onChange={(v) => setEdit({ ...edit, meterStart: Number(v) || 0 })} />}
+        {!edit.isNew && <Checkbox label="On" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.currentTarget.checked })} />}
+        <Group><Button disabled={!edit.id || edit.name.trim().length < 2} onClick={async () => { const d = { name: edit.name, hasMeter: edit.hasMeter, meterLossPct: edit.meterLossPct }; try { if (edit.isNew) await post('/setup/branches', { id: edit.id, meterStart: edit.meterStart, ...d }); else await patch('/setup/branches/' + edit.id, { ...d, active: edit.active }); ok(edit.isNew ? 'Added. Set its counter prices next.' : 'Saved.'); setEdit(null); qc.invalidateQueries({ queryKey: ['branches'] }); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={() => setEdit(null)}>Cancel</Button></Group>
+      </Stack></Modal>}
+      {prices && <PriceSet kind="branches" id={prices} onClose={() => setPrices(null)} />}
+    </Stack>
+  );
+}
+
+function PriceSet({ kind, id, onClose }: { kind: 'areas' | 'branches'; id: string; onClose: () => void }) {
+  const branch = kind === 'branches';
+  const q = useQuery({ queryKey: [kind + '-prices', id], queryFn: () => api(`/setup/${kind}/${id}/prices`) });
   const [draft, setDraft] = useState<Record<string, number> | null>(null);
   const [from, setFrom] = useState(todayPk());
-  const cur = q.data?.prices ?? {};
+  const products = useProducts().data ?? [], label = (k: string) => (k === 'DEP' ? 'Deposit / bottle' : products.find((p) => p.id === k)?.name ?? k);
+  const offered = products.filter((p) => p.active && p.kind !== 'STORE' && (!branch || ['BOTTLE', 'OPEN_WATER'].includes(p.kind)));
+  const cur: Record<string, number> = { ...Object.fromEntries(offered.map((p) => [p.id, 0])), ...q.data?.prices };
   const d = draft ?? cur;
   return (
-    <Modal opened onClose={onClose} title={'Prices · area ' + id} size="lg"><Stack>
-      <SimpleGrid cols={{ base: 2, sm: 3 }}>{Object.entries(d).map(([k, v]: any) => <NumberInput key={k} label={k === 'DEP' ? 'Deposit / bottle' : k} value={v} min={0} onChange={(x) => setDraft({ ...d, [k]: Number(x) || 0 })} />)}</SimpleGrid>
+    <Modal opened onClose={onClose} title={branch ? 'Counter prices · ' + id : 'Prices · area ' + id} size="lg"><Stack>
+      <SimpleGrid cols={{ base: 2, sm: 3 }}>{Object.entries(d).map(([k, v]: any) => <NumberInput key={k} label={label(k)} value={v} min={0} onChange={(x) => setDraft({ ...d, [k]: Number(x) || 0 })} />)}</SimpleGrid>
       <TextInput type="date" label="Effective from" value={from} onChange={(e) => setFrom(e.currentTarget.value)} />
-      <Text size="xs" c="dimmed">New customers get these prices. Existing customers keep their own prices until you change them.</Text>
-      <Group><Button onClick={async () => { const changed = Object.fromEntries(Object.entries(d).filter(([k, v]) => cur[k] !== v)); if (!Object.keys(changed).length) return onClose(); try { await post(`/setup/areas/${id}/prices`, { effectiveFrom: from, prices: changed }); ok('Prices saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
-      <Table mt="sm"><Table.Thead><Table.Tr><Table.Th>From</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Price</Table.Th></Table.Tr></Table.Thead><Table.Tbody>{(q.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{h.productId}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+      <Text size="xs" c="dimmed">{branch ? "Refills at the branch. A customer's branch discount is taken off these. Bottles and caps are priced per service area." : 'New customers get these prices. Existing customers keep their own prices until you change them. New bottles and caps are the ones sold at the branch.'}</Text>
+      <Group><Button onClick={async () => { const changed = Object.fromEntries(Object.entries(d).filter(([k, v]) => cur[k] !== v)); if (!Object.keys(changed).length) return onClose(); try { await post(`/setup/${kind}/${id}/prices`, { effectiveFrom: from, prices: changed }); ok('Prices saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
+      <Table mt="sm"><Table.Thead><Table.Tr><Table.Th>From</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Price</Table.Th></Table.Tr></Table.Thead><Table.Tbody>{(q.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{label(h.productId)}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
     </Stack></Modal>
   );
 }

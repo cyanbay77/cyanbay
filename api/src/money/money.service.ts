@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
-import { PrismaService } from '../common/prisma.service';
+import { Db, PrismaService } from '../common/prisma.service';
+import { lockFor, money } from '../common/lock';
 import { Actor } from '../common/auth.types';
 import { isIsoDate, todayPk } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
@@ -8,22 +9,48 @@ import { BottlesService } from '../bottles/bottles.service';
 import { DeliveriesService } from '../deliveries/deliveries.service';
 import { NotifyService } from '../notify/notify.service';
 
+/** Posted by other screens, never picked as a category: count differences, customer adjustments, stock bought. */
+const NOT_PICKED = ['exp:shortage', 'exp:adjust', 'exp:stock'];
+const REP_CATEGORIES = ['exp:fuel', 'exp:meals', 'exp:repairs', 'exp:utilities', 'exp:filters'];
+
 /** Cash expenses (branch rep, admin, owner) and JazzCash / bank entries (accountant, owner). */
 @Injectable()
 export class MoneyService {
   constructor(private prisma: PrismaService, private posting: PostingService, private bottles: BottlesService, private audit: AuditService, private notify: NotifyService) {}
 
-  async expenseCategories() {
-    return this.prisma.account.findMany({ where: { code: { startsWith: 'exp:' }, active: true, NOT: { code: { in: ['exp:shortage', 'exp:adjust'] } } }, select: { code: true, name: true }, orderBy: { name: 'asc' } });
+  /** Categories a person can pick. Branch reps get the ones paid at a counter. */
+  async expenseCategories(actor: Actor) {
+    return this.prisma.account.findMany({ where: { code: actor.role === 'BRANCH_REP' ? { in: REP_CATEGORIES } : { startsWith: 'exp:', notIn: NOT_PICKED }, active: true }, select: { code: true, name: true }, orderBy: { name: 'asc' } });
+  }
+
+  /** A category the owner has not switched off. */
+  private async checkCategory(code: string | undefined, db: Db = this.prisma) {
+    const c = code?.startsWith('exp:') ? await db.account.findUnique({ where: { code } }) : null;
+    if (!c?.active) throw new BadRequestException('Pick the expense category.');
+  }
+
+  /** Checks a cash expense and works out its lines. A branch rep cannot pay more than the cash he holds. */
+  async planExpense(actor: Actor, d: { amount: number; category: string; note: string }, db: Db = this.prisma) {
+    if (!d.category?.startsWith('exp:') || NOT_PICKED.includes(d.category)) throw new BadRequestException('Pick the expense category.');
+    await this.checkCategory(d.category, db);
+    if (!Number.isInteger(d.amount) || d.amount <= 0) throw new BadRequestException('Enter the amount in whole rupees.');
+    const note = String(d.note || '').trim();
+    if (note.length < 3) throw new BadRequestException('Write what it was for.');
+    if (actor.role === 'BRANCH_REP') {
+      await lockFor(db, 'cash:' + actor.id);
+      const sent = (await db.handover.aggregate({ where: { fromUserId: actor.id, kind: 'CASH', status: 'OPEN' }, _sum: { amount: true } }))._sum.amount ?? 0;
+      const agg = (await db.transactionLine.aggregate({ where: { account: { code: 'cash:' + actor.id } }, _sum: { debit: true, credit: true } }))._sum, held = (agg.debit ?? 0) - (agg.credit ?? 0) - sent;
+      if (d.amount > held) throw new BadRequestException(`You hold only ${money(Math.max(0, held))}. An expense can't be more than the cash with you.`);
+    }
+    return { amount: d.amount, note, data: { category: d.category }, lines: [{ account: d.category, debit: d.amount }, { account: 'cash:' + actor.id, credit: d.amount }] };
   }
 
   async cashExpense(actor: Actor, d: { amount: number; category: string; note: string; clientId?: string }) {
-    if (!d.category?.startsWith('exp:') || ['exp:shortage', 'exp:adjust'].includes(d.category)) throw new BadRequestException('Pick the expense category.');
-    if (!Number.isInteger(d.amount) || d.amount <= 0) throw new BadRequestException('Enter the amount in whole rupees.');
-    if (String(d.note || '').trim().length < 3) throw new BadRequestException('Write what it was for.');
-    const { tx } = await this.posting.post(actor, { type: 'expense', postingDate: todayPk(), amount: d.amount, method: 'cash', note: d.note.trim(), clientId: d.clientId, data: { category: d.category },
-      lines: [{ account: d.category, debit: d.amount }, { account: 'cash:' + actor.id, credit: d.amount }] });
-    return { ref: tx.ref };
+    return this.prisma.$transaction(async (db) => {
+      const e = await this.planExpense(actor, d, db);
+      const { tx } = await this.posting.postWith(db, actor, { type: 'expense', postingDate: todayPk(), amount: e.amount, method: 'cash', note: e.note, clientId: d.clientId, data: e.data, lines: e.lines });
+      return { ref: tx.ref };
+    });
   }
 
   /**
@@ -55,8 +82,8 @@ export class MoneyService {
         if (split.deposit) lines.push({ account: 'dep:' + c.id, credit: split.deposit });
       } else lines.push({ account: 'rev:other', credit: d.amount });
     } else if (d.kind === 'expense') {
-      if (!d.category?.startsWith('exp:')) throw new BadRequestException('Pick the expense category.');
-      lines.push({ account: d.category, debit: d.amount }, { account: d.account, credit: d.amount });
+      await this.checkCategory(d.category);
+      lines.push({ account: d.category!, debit: d.amount }, { account: d.account, credit: d.amount });
     } else if (d.kind === 'toOwner') {
       const owner = await this.prisma.user.findFirst({ where: { role: 'OWNER', active: true } });
       if (!owner) throw new BadRequestException('No owner account.');

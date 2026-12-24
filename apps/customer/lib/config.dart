@@ -11,4 +11,6 @@ class CB {
   static const purple = 0xFF5B3FD1;
   static const amber = 0xFFB45309;
   static const bg = 0xFFF4F8F9;
+  static const splashTop = 0xFF0B5F66;
+  static const splashBottom = 0xFF279A97;
 }

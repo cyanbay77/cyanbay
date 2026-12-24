@@ -7,6 +7,8 @@ List<Map<String, dynamic>> _l(dynamic v) => (v as List).map((x) => Map<String, d
 final homeProvider = FutureProvider.autoDispose((ref) async => _m(await Api.i.get('/me/home')));
 final accountProvider = FutureProvider.autoDispose((ref) async => _m(await Api.i.get('/me/account')));
 final statementProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String?>((ref, from) async => _m(await Api.i.get('/me/statement', {if (from != null) 'from': from})));
+/// Water bill and deposit in one table (Statement → All), from a date to today. Each transaction is at most two rows.
+final combinedStatementProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String?>((ref, from) async => _m(await Api.i.get('/me/statement/combined', {if (from != null) 'from': from})));
 final bottlesProvider = FutureProvider.autoDispose((ref) async => _m(await Api.i.get('/me/bottles')));
 final pointsProvider = FutureProvider.autoDispose((ref) async => _m(await Api.i.get('/me/points')));
 final alertsProvider = FutureProvider.autoDispose((ref) async => _l(await Api.i.get('/me/alerts')));
@@ -15,10 +17,17 @@ final myOrdersProvider = FutureProvider.autoDispose((ref) async => _l(await Api.
 
 /// Which tab is open (0 Home, 1 Statement, 2 Store, 3 Alerts, 4 Profile) and which statement.
 final tabProvider = StateProvider<int>((ref) => 0);
-final statementKindProvider = StateProvider<String>((ref) => 'cash');
+final statementKindProvider = StateProvider<String>((ref) => 'all');
+
+/// Which tab of the Shop screen is open: shop | orders.
+final shopTabProvider = StateProvider.autoDispose<String>((ref) => 'shop');
+
+/// The My QR code page is open (over whichever tab is selected; choosing a tab closes it).
+final qrOpenProvider = StateProvider<bool>((ref) => false);
 
 void refreshAll(WidgetRef ref) {
   ref.invalidate(homeProvider);
+  ref.invalidate(combinedStatementProvider);
   ref.invalidate(accountProvider);
   ref.invalidate(bottlesProvider);
   ref.invalidate(pointsProvider);

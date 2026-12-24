@@ -50,7 +50,7 @@ class Api {
     try {
       return (await f()).data;
     } on DioException catch (e) {
-      if (e.response == null) throw ApiError('No signal. It will be sent when you are back online.', offline: true);
+      if (e.response == null) throw ApiError('Cannot reach the server at $apiUrl. Check the internet connection, or that the server is running. Anything you save is kept on the phone and sent later.', offline: true);
       final d = e.response!.data;
       var msg = 'Something went wrong.';
       if (d is Map && d['message'] != null) msg = d['message'] is List ? (d['message'] as List).join('\n') : d['message'].toString();

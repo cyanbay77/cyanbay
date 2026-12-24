@@ -2,11 +2,15 @@ import 'dotenv/config';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { UPLOADS, uploadDir } from './photos/photos.service';
 
 export function configure(app: INestApplication) {
   app.enableCors();
+  // Store and banner photos: public, and never changed under the same name, so apps may keep them.
+  (app as NestExpressApplication).useStaticAssets(uploadDir(), { prefix: UPLOADS, index: false, maxAge: '365d', immutable: true, setHeaders: (res: any) => res.setHeader('X-Content-Type-Options', 'nosniff') });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   return app;
 }

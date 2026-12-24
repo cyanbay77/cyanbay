@@ -30,6 +30,24 @@ export class PricingService {
     return { ...area, ...this.latest(await db.customerPrice.findMany({ where: { customerId } }), date) };
   }
 
+  /** What a customer gets off the branch's counter prices on a date, per refill (0 when the owner set none). */
+  async customerDiscounts(customerId: string, date = todayPk(), db: Db = this.prisma) {
+    return this.latest((await db.customerDiscount.findMany({ where: { customerId } })).map((r) => ({ productId: r.productId, price: r.amount, effectiveFrom: r.effectiveFrom })), date);
+  }
+
+  /** Counter price of a refill: the branch's price less the customer's discount, never below 0. */
+  async counterPrices(branchId: string, customerId: string | null, date = todayPk(), db: Db = this.prisma) {
+    const base = await this.branchPrices(branchId, date, db), off = customerId ? await this.customerDiscounts(customerId, date, db) : {};
+    return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, Math.max(0, v - (off[k] ?? 0))])) as Record<string, number>;
+  }
+
+  /** Bottles and caps at the counter: the customer's own prices; walk-ins pay the baseline of the branch's first service area. */
+  async goodsPrices(branchId: string, customerId: string | null, date = todayPk(), db: Db = this.prisma) {
+    if (customerId) return this.customerPrices(customerId, date, db);
+    const area = await db.serviceArea.findFirst({ where: { branchId, active: true }, orderBy: { id: 'asc' } }) ?? await db.serviceArea.findFirst({ where: { active: true }, orderBy: { id: 'asc' } });
+    return area ? this.areaPrices(area.id, date, db) : {};
+  }
+
   /** Validates a price set: effective today or later, whole rupees, known products. */
   async checkSet(effectiveFrom: string, prices: Record<string, number>, db: Db = this.prisma) {
     if (!isIsoDate(effectiveFrom)) throw new BadRequestException('Pick the effective date.');

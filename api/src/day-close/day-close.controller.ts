@@ -9,6 +9,10 @@ import { AuditService } from '../audit/audit.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { PostingService } from '../ledger/posting.service';
 import { DeliveriesService } from '../deliveries/deliveries.service';
+import { HandoversService } from '../handovers/handovers.service';
+import { StockService } from '../stock/stock.service';
+import { ReportsService } from '../reports/reports.service';
+import { litresText } from '../common/lock';
 
 class CloseDto { @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsOptional() @IsObject() counts?: Record<string, unknown>; }
 class ReopenDto { @IsString() role: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsString() @MinLength(5) reason: string; }
@@ -16,16 +20,18 @@ class ReopenDto { @IsString() role: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date
 /**
  * Day close. Each role closes its own day; closing locks every entry with that lock role and posting date
  * (PostgreSQL refuses changes). Only the owner reopens, with a reason kept in the audit log.
- * Checks that must pass before closing (reconciliation, approvals, undelivered stops) are added with their features.
+ * `overview` shows what is still to do; `close` refuses for the same reasons.
  */
 @ApiTags('day close') @ApiBearerAuth()
 @Controller('day-close')
 export class DayCloseController {
-  constructor(private prisma: PrismaService, private audit: AuditService, private ledger: LedgerService, private posting: PostingService, private deliveries: DeliveriesService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private ledger: LedgerService, private posting: PostingService, private deliveries: DeliveriesService, private handovers: HandoversService, private stock: StockService, private reports: ReportsService) {}
 
-  private async roles(): Promise<{ role: string; name: string }[]> {
+  private async roles(): Promise<{ role: string; name: string; who?: string; branchId?: string | null }[]> {
     const reps = await this.prisma.user.findMany({ where: { role: 'BRANCH_REP', active: true }, include: { branch: true } });
-    return [{ role: 'owner', name: 'Owner' }, { role: 'admin', name: 'Admin' }, { role: 'accountant', name: 'Accountant' }, ...reps.map((r) => ({ role: 'rep:' + r.id, name: `Branch rep ${r.name}${r.branch ? ' (' + r.branch.name + ')' : ''}` }))];
+    const staff = await this.prisma.user.findMany({ where: { role: { in: ['OWNER', 'ADMIN', 'ACCOUNTANT'] }, active: true }, orderBy: { createdAt: 'asc' } });
+    const who = (role: string) => staff.filter((u) => u.role === role).map((u) => u.name).join(', ');
+    return [{ role: 'owner', name: 'Owner', who: who('OWNER') }, { role: 'admin', name: 'Admin', who: who('ADMIN') }, { role: 'accountant', name: 'Accountant', who: who('ACCOUNTANT') }, ...reps.map((r) => ({ role: 'rep:' + r.id, who: r.name, branchId: r.branch?.isMaster ? null : r.branchId, name: `Branch rep ${r.name}${r.branch ? ' (' + r.branch.name + ')' : ''}` }))];
   }
 
   @Get('status') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP')
@@ -37,9 +43,58 @@ export class DayCloseController {
     const rows = [];
     for (const r of visible) {
       const last = await this.prisma.dayClose.findFirst({ where: { role: r.role, date: toDbDate(d) }, orderBy: { closedAt: 'desc' } });
-      rows.push({ role: r.role, name: r.name, closed: !!last && !last.reopenedAt, closedAt: last?.closedAt ?? null, reopenedAt: last?.reopenedAt ?? null, reopenReason: last?.reopenReason ?? null, mine: r.role === mine });
+      rows.push({ role: r.role, name: r.name, closed: !!last && !last.reopenedAt, closedAt: last?.closedAt ?? null, reopenedAt: last?.reopenedAt ?? null, reopenReason: last?.reopenReason ?? null, mine: r.role === mine,
+        counts: last && !last.reopenedAt && (r.role === mine || a.role === 'OWNER' || r.role.startsWith('rep:')) ? last.counts : null });
     }
     return { date: d, rows };
+  }
+
+  /** Reps with entries that day who have not closed it. (A rep who did not work has nothing to close.) */
+  private async repsOpen(date: string) {
+    const reps = (await this.roles()).filter((r) => r.role.startsWith('rep:') && r.branchId);
+    const out = [];
+    for (const r of reps) {
+      const closed = !!(await this.prisma.dayClose.findFirst({ where: { role: r.role, date: toDbDate(date), reopenedAt: null } }));
+      const entries = closed ? 0 : await this.prisma.transaction.count({ where: { lockRole: r.role, postingDate: toDbDate(date) } });
+      out.push({ ...r, closed, entries });
+    }
+    return out;
+  }
+
+  /** What each count should come to: cash not yet sent to anyone, and the bottles this person looks after. */
+  private async toCount(a: Actor) {
+    const holder = await this.stock.holderOf(a), free = holder ? await this.stock.free(holder) : {};
+    return { cash: (await this.ledger.balance('cash:' + a.id)) - (await this.handovers.cashInTransit(a.id)), stock: holder ? (await this.stock.products()).map((p) => ({ id: p.id, name: p.name, expected: free[p.id] ?? 0 })) : [] };
+  }
+
+  /** The day close screen of the owner, admin and accountant: counts, checks, stops not delivered and everyone else's state. */
+  @Get('overview') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
+  async overview(@CurrentActor() a: Actor, @Query('date') date?: string) {
+    const today = todayPk(), d = date && isIsoDate(date) && date <= today ? date : today, role = closeRoleFor(a)!;
+    const [st, last] = [await this.status(a, d), await this.prisma.dayClose.findMany({ where: { reopenedAt: null }, orderBy: [{ date: 'desc' }], distinct: ['role'] })];
+    const lastOf = (r: string) => { const x = last.find((c) => c.role === r); return x ? { date: fromDbDate(x.date), at: x.closedAt } : null; };
+    const roles = await this.roles(), who = (r: string) => roles.find((x) => x.role === r)?.who ?? '';
+    const checks: { key: string; label: string; state: string; ok: boolean }[] = [];
+    let undelivered: any[] = [], explained: any[] = [];
+    if (role === 'admin') {
+      const at = toDbDate(d), n = (c: number, none: string, some: string) => (c ? `${c} ${some}` : none);
+      const [transit, returns, noqr, route, reps] = await Promise.all([this.prisma.handover.count({ where: { status: 'OPEN' } }), this.prisma.bottleMove.count({ where: { status: 'PENDING', postingDate: { lte: at } } }), this.deliveries.unallocated(d), this.deliveries.route(a, d), this.repsOpen(d)]);
+      const row = (s: any) => ({ customer: s.customer, kind: s.kind, offDay: s.offDay, reason: s.notDeliveredReason });
+      undelivered = route.stops.filter((s) => s.status === 'pending').map(row); explained = route.stops.filter((s) => s.status === 'not-delivered').map(row);
+      const riders = (await this.handovers.parties(a)).riders ?? [];
+      checks.push(
+        { key: 'transit', label: 'Handovers in transit', state: `${transit} open · information only`, ok: true },
+        { key: 'noqr', label: 'No-QR sales allocated', state: n(noqr.length, 'All allocated', 'waiting in Approvals'), ok: !noqr.length },
+        { key: 'returns', label: 'Bottle returns approved', state: n(returns, 'None waiting', 'waiting in Approvals'), ok: !returns },
+        ...reps.map((r) => ({ key: r.role, label: `${r.who} closed ${r.name.replace(/^.*\(|\)$/g, '')}`, state: r.closed ? 'Closed' : r.entries ? 'Not closed yet' : 'No entries that day', ok: r.closed || !r.entries })),
+        { key: 'riders', label: 'Cash held by riders', state: (riders.filter((r) => r.free).map((r) => `${r.name} PKR ${r.free.toLocaleString('en-US')}`).join(' · ') || 'None') + ' · stays with them until collected', ok: true },
+        { key: 'undelivered', label: 'Undelivered stops explained', state: n(undelivered.length, 'All explained', 'still need a reason'), ok: !undelivered.length });
+    }
+    const own = role === 'accountant' ? null : await this.toCount(a);
+    const counts = role === 'accountant'
+      ? await Promise.all([['jazz', 'JazzCash'], ['bank', 'Bank']].map(async ([key, name]) => ({ key, name, money: true, expected: await this.ledger.balance(key, d) })))
+      : d === today ? [{ key: 'cash', name: 'Cash', money: true, expected: own!.cash }, ...own!.stock.map((s) => ({ key: s.id, name: s.name, money: false, expected: s.expected }))] : []; // only today's cash and bottles can still be counted
+    return { date: d, today, role, last: lastOf(role), mine: st.rows.find((r) => r.mine) ?? null, others: role === 'accountant' ? [] : st.rows.filter((r) => !r.mine).map((r) => ({ ...r, who: who(r.role), last: lastOf(r.role) })), checks, undelivered, explained, counts };
   }
 
   @Post() @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP')
@@ -57,8 +112,10 @@ export class DayCloseController {
       if (noqr) throw new BadRequestException(`${noqr} no-QR sale${noqr > 1 ? 's are' : ' is'} not allocated to a customer yet.`);
       const pending = (await this.deliveries.route(a, d.date)).stops.filter((s) => s.status === 'pending');
       if (pending.length) throw new BadRequestException(`${pending.length} planned stop${pending.length > 1 ? 's were' : ' was'} not delivered. Record the reason for each before closing.`);
+      const reps = (await this.repsOpen(d.date)).filter((r) => !r.closed && r.entries);
+      if (reps.length) throw new BadRequestException(`${reps.map((r) => r.who).join(' and ')} ${reps.length > 1 ? 'have' : 'has'} not closed the day yet.`);
     }
-    let shortage: { code: string; diff: number } | null = null;
+    let shortage: { code: string; diff: number } | null = null, counts: Record<string, unknown> = d.counts ?? {};
     if (role === 'accountant') {
       // JazzCash and bank must match their statements 100% before the accountant closes
       const off = [];
@@ -70,12 +127,21 @@ export class DayCloseController {
       }
       if (off.length) throw new BadRequestException(off.join('; ') + '. Post or correct the missing entries first.');
     }
+    if ((role === 'owner' || role === 'admin') && d.date === todayPk() && d.counts) {
+      // what he counted: a cash difference goes to the shortage register, bottle differences are recorded for the owner
+      const own = await this.toCount(a), whole = (v: unknown, what: string) => { if (!Number.isInteger(v) || (v as number) < 0) throw new BadRequestException(`Count the ${what} and enter it.`); return v as number; };
+      const given = d.counts as { cash?: unknown; stock?: Record<string, unknown> };
+      if (given.cash != null) { const v = whole(given.cash, 'cash'); if (v !== own.cash) shortage = { code: 'cash:' + a.id, diff: v - own.cash }; counts = { cash: v, cashExpected: own.cash }; }
+      if (given.stock) counts = { ...counts, stock: Object.fromEntries(own.stock.map((p) => [p.id, { name: p.name, expected: p.expected, counted: whole(given.stock![p.id], p.name) }])) };
+    }
     if (role.startsWith('rep:')) {
       // the rep counts his cash; a difference goes to the shortage register
       const v = d.counts?.cash;
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new BadRequestException('Count your cash and enter it.');
-      const book = await this.ledger.balance('cash:' + a.id);
+      // cash already sent and not accepted yet is no longer in his drawer
+      const book = (await this.ledger.balance('cash:' + a.id)) - (await this.handovers.cashInTransit(a.id));
       if (v !== book) shortage = { code: 'cash:' + a.id, diff: v - book };
+      counts = { cash: v, cashExpected: book, ...(await this.repCounts(a, d.date, d.counts ?? {})) };
     }
     if (shortage) {
       const s = shortage;
@@ -83,8 +149,8 @@ export class DayCloseController {
         lines: s.diff < 0 ? [{ account: 'exp:shortage', debit: -s.diff }, { account: s.code, credit: -s.diff }] : [{ account: s.code, debit: s.diff }, { account: 'exp:shortage', credit: s.diff }] });
     }
     const c = await this.prisma.$transaction(async (db) => {
-      const c = await db.dayClose.create({ data: { role, date: toDbDate(d.date), closedById: a.id, counts: (d.counts ?? {}) as any } });
-      await this.audit.log(a, 'Day closed', `${role} · ${d.date}`, null, d.counts ?? {}, db);
+      const c = await db.dayClose.create({ data: { role, date: toDbDate(d.date), closedById: a.id, counts: counts as any } });
+      await this.audit.log(a, 'Day closed', `${role} · ${d.date}`, null, counts, db);
       if (role === 'admin') {
         // customers are alerted about missed deliveries only once the admin closes the day
         const toAlert = await db.visit.findMany({ where: { date: toDbDate(d.date), notifiedAt: null, code: { in: ['not-home', 'not-needed'] } } });
@@ -96,6 +162,29 @@ export class DayCloseController {
       return c;
     });
     return { role, date: fromDbDate(c.date), closedAt: c.closedAt, shortage: shortage?.diff ?? 0 };
+  }
+
+  /**
+   * The rep's stock count and closing meter. Stock differences are recorded for the owner, who corrects the stock if needed.
+   * The meter is compared with the litres sold: a difference above the branch's accepted percentage needs a reason.
+   */
+  private async repCounts(a: Actor, date: string, given: Record<string, any>) {
+    const b = a.branchId ? await this.prisma.branch.findUnique({ where: { id: a.branchId } }) : null;
+    if (!b) return {};
+    const have = await this.stock.free(b.id), stock: Record<string, { name: string; expected: number; counted: number }> = {};
+    for (const p of (await this.stock.products()).filter((x) => x.countAtClose)) {
+      const expected = have[p.id] ?? 0, v = given.stock?.[p.id] ?? (expected ? null : 0);
+      if (!Number.isInteger(v) || v < 0) throw new BadRequestException(`Count the ${p.name} stock and enter it.`);
+      stock[p.id] = { name: p.name, expected, counted: v };
+    }
+    if (!b.hasMeter) return { stock };
+    const v = given.meter, m = await this.reports.meterDay(b, date), why = String(given.meterReason ?? '').trim();
+    if (!Number.isInteger(v) || v < 0) throw new BadRequestException('Read the water meter and enter it.');
+    if (v < m.lowest) throw new BadRequestException(`The reading cannot be lower than the previous one (${litresText(m.lowest)}).`);
+    const diff = v - m.open - m.sold, over = Math.abs(diff) > m.allowed;
+    if (over && why.length < 5) throw new BadRequestException(`Meter difference ${diff > 0 ? '+' : '−'}${litresText(Math.abs(diff))} is more than the accepted ${litresText(m.allowed)} (${m.pct}%). Write the reason to close the day.`);
+    await this.reports.addMeterReading(a, { branchId: b.id, date, reading: v, note: over ? why : undefined });
+    return { stock, meter: { reading: v, open: m.open, sold: m.sold, diff, allowed: m.allowed, pct: m.pct, reason: over ? why : null } };
   }
 
   @Post('reopen') @Roles('OWNER')

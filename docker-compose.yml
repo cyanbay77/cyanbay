@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: cyanbay
       POSTGRES_PASSWORD: cyanbay
       POSTGRES_DB: cyanbay
-    ports: ["5432:5432"]
+    ports: ["5433:5432"]
     volumes: [dbdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cyanbay"]
@@ -21,7 +21,9 @@ services:
       SMS_PROVIDER: console
       PORT: 3000
     ports: ["3000:3000"]
+    volumes: [uploads:/app/uploads]
     depends_on:
       db: { condition: service_healthy }
 volumes:
   dbdata:
+  uploads:

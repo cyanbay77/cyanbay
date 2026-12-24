@@ -40,7 +40,7 @@ export class CustomersService {
   }
 
   async get(actor: Actor, id: string) {
-    const c = await this.prisma.customer.findFirst({ where: { AND: [{ id }, actor.kind === 'customer' ? {} : await this.scope(actor)] }, include: { area: { include: { branch: true } }, statusLog: { orderBy: { at: 'desc' } } } });
+    const c = await this.prisma.customer.findFirst({ where: { AND: [{ id }, actor.kind === 'customer' ? {} : await this.scope(actor)] }, include: { salesPerson: true, area: { include: { branch: true } }, statusLog: { orderBy: { at: 'desc' } } } });
     if (!c || (actor.kind === 'customer' && actor.id !== id)) throw new NotFoundException('Customer not found.');
     const prices = await this.pricing.customerPrices(c.id);
     return {
@@ -49,6 +49,7 @@ export class CustomersService {
       creditLimit: c.creditLimit, overpayLimit: c.overpayLimit, payStyle: c.payStyle, pin: c.pinLat != null ? { lat: Number(c.pinLat), lng: Number(c.pinLng), source: c.pinSource } : null,
       joinedOn: fromDbDate(c.joinedOn), approvedOn: fromDbDate(c.approvedOn), addedVia: c.addedVia,
       prices, waterBalance: await this.ledger.balance('ar:' + c.id),
+      salesPerson: actor.kind === 'staff' && c.salesPerson ? { id: c.salesPerson.id, name: c.salesPerson.name } : undefined,
       statusLog: actor.kind === 'staff' ? c.statusLog.map((s) => ({ from: s.fromStatus, to: s.toStatus, by: s.byName, reason: s.reason, at: s.at })) : undefined,
     };
   }
@@ -61,14 +62,15 @@ export class CustomersService {
   }
 
   /** Staff adds a customer. The owner's go live at once with the area's prices; others wait for the owner. */
-  async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean }) {
+  async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean; salesPersonId?: string }) {
     const phone = normalizePhone(d.phone);
     if (await this.prisma.customer.findUnique({ where: { phone } })) throw new ConflictException('This mobile number is already registered.');
     const area = await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } });
     if (!area) throw new BadRequestException('Pick the service area.');
+    await this.checkSalesPerson(d.salesPersonId);
     const owner = actor.role === 'OWNER';
     return this.prisma.$transaction(async (db) => {
-      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null } });
+      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, salesPersonId: d.salesPersonId ?? null, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null } });
       await db.customerStatusLog.create({ data: { customerId: c.id, toStatus: c.status, byId: actor.id, byName: actor.name, reason: owner ? 'Added by the owner' : 'Added, waiting for owner approval' } });
       await this.accounts.ensureCustomerAccount(c, db);
       if (owner) await this.copyAreaPrices(db, actor, c.id, area.id, todayPk(), {});
@@ -76,6 +78,8 @@ export class CustomersService {
       return c;
     });
   }
+
+  private async checkSalesPerson(id?: string | null) { if (id && !(await this.prisma.salesPerson.findUnique({ where: { id } }))) throw new BadRequestException('Pick the sales person from the list.'); }
 
   /** Copy the area's prices into the customer's own record, with any owner overrides. */
   private async copyAreaPrices(db: Db, actor: Actor, customerId: string, areaId: string, from: string, overrides: Record<string, number>) {
@@ -143,11 +147,12 @@ export class CustomersService {
     return c;
   }
 
-  async update(actor: Actor, id: string, d: Partial<{ name: string; address: string; areaId: string; idn: string; creditLimit: number; overpayLimit: number; commercial: boolean; payStyle: string; pinLat: number; pinLng: number }>) {
+  async update(actor: Actor, id: string, d: Partial<{ name: string; address: string; areaId: string; idn: string; creditLimit: number; overpayLimit: number; commercial: boolean; payStyle: string; pinLat: number; pinLng: number; salesPersonId: string | null }>) {
     const before = await this.prisma.customer.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Customer not found.');
     if (d.areaId && !(await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } }))) throw new BadRequestException('Unknown service area.');
-    const c = await this.prisma.customer.update({ where: { id }, data: { name: d.name?.trim(), address: d.address, areaId: d.areaId, idn: d.idn, creditLimit: d.creditLimit, overpayLimit: d.overpayLimit, commercial: d.commercial, payStyle: d.payStyle, pinLat: d.pinLat, pinLng: d.pinLng, pinSource: d.pinLat != null ? 'owner' : undefined } });
+    await this.checkSalesPerson(d.salesPersonId);
+    const c = await this.prisma.customer.update({ where: { id }, data: { name: d.name?.trim(), address: d.address, areaId: d.areaId, idn: d.idn, creditLimit: d.creditLimit, overpayLimit: d.overpayLimit, commercial: d.commercial, payStyle: d.payStyle, salesPersonId: d.salesPersonId, pinLat: d.pinLat, pinLng: d.pinLng, pinSource: d.pinLat != null ? 'owner' : undefined } });
     if (d.name) await this.accounts.ensureCustomerAccount(c);
     await this.audit.log(actor, 'Customer changed', this.label(c), null, d as any);
     return this.get(actor, id);
@@ -169,6 +174,26 @@ export class CustomersService {
 
   async priceHistory(id: string) {
     return { current: await this.pricing.customerPrices(id), history: this.pricing.history(await this.prisma.customerPrice.findMany({ where: { customerId: id } })) };
+  }
+
+  async discounts(id: string) {
+    const rows = await this.prisma.customerDiscount.findMany({ where: { customerId: id } });
+    return { current: await this.pricing.customerDiscounts(id), history: this.pricing.history(rows.map((r) => ({ ...r, price: r.amount }))) };
+  }
+
+  /** What the customer gets off the branch's counter price per refill, from a date. */
+  async setDiscounts(actor: Actor, id: string, effectiveFrom: string, amounts: Record<string, number>, reason: string) {
+    const c = await this.prisma.customer.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException('Customer not found.');
+    await this.pricing.checkSet(effectiveFrom, amounts);
+    const refills = (await this.prisma.product.findMany({ where: { kind: { in: ['BOTTLE', 'OPEN_WATER'] } } })).map((p) => p.id);
+    if (Object.keys(amounts).some((k) => !refills.includes(k))) throw new BadRequestException('Discounts are for refills at the branch only.');
+    if (String(reason || '').trim().length < 5) throw new BadRequestException('Write the reason (a few words).');
+    await this.prisma.$transaction(async (db) => {
+      for (const [productId, amount] of Object.entries(amounts)) await db.customerDiscount.upsert({ where: { customerId_productId_effectiveFrom: { customerId: id, productId, effectiveFrom: toDbDate(effectiveFrom) } }, update: { amount, setById: actor.id }, create: { customerId: id, productId, amount, effectiveFrom: toDbDate(effectiveFrom), setById: actor.id } });
+      await this.audit.log(actor, 'Branch discount changed', `${this.label(c)} from ${effectiveFrom}`, reason, amounts, db);
+    });
+    return this.discounts(id);
   }
 
   /** Water statement (customer account). */

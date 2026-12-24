@@ -4,9 +4,14 @@ import 'package:intl/intl.dart';
 final _n = NumberFormat.decimalPattern('en_US');
 String pkr(num v) => 'PKR ${_n.format(v.round().abs())}';
 
+/// An amount without "PKR", as the Home design shows it: 1,250.
+String amount(num v) => _n.format(v.round().abs());
+
 DateTime _pk(String iso) => iso.length == 10 ? DateTime.parse(iso) : DateTime.parse(iso).toUtc().add(const Duration(hours: 5));
 String dayLabel(String iso) => DateFormat('EEE d MMM').format(_pk(iso));
 String dateLabel(String iso) => DateFormat('d MMM yyyy').format(_pk(iso));
+/// Thu, 17 Dec
+String dayComma(String iso) => DateFormat('EEE, d MMM').format(_pk(iso));
 String shortDate(String iso) => DateFormat('d MMM').format(_pk(iso));
 String timeLabel(String iso) => DateFormat('h:mm a').format(_pk(iso));
 

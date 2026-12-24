@@ -44,6 +44,8 @@ model User {
   branch     Branch?       @relation("BranchStaff", fields: [branchId], references: [id])
   ridesAreas ServiceArea[] @relation("AreaRider")
   accounts   Account[]
+  location   StaffLocation?
+  offDayReads OffDayRead[]
 
   @@map("users")
 }
@@ -93,6 +95,7 @@ enum ProductKind {
   SERVICE // e.g. off-day delivery charge
   DEPOSIT // refundable bottle deposit (priced per area like water)
   STORE // store items (Phase 4)
+  GOODS // sold at the branch counter from stock: 19L and 13L bottles, caps
 }
 
 model Product {
@@ -109,6 +112,8 @@ model Product {
   areaPrices     AreaPrice[]
   branchPrices   BranchPrice[]
   customerPrices CustomerPrice[]
+  discounts      CustomerDiscount[]
+  stockMoves     StockMove[]
 
   @@map("products")
 }
@@ -168,7 +173,7 @@ model Customer {
   status          CustomerStatus @default(PENDING)
   commercial      Boolean        @default(false)
   creditLimit     Int            @default(5000) @map("credit_limit")
-  overpayLimit    Int            @default(0) @map("overpay_limit")
+  overpayLimit    Int            @default(5000) @map("overpay_limit") // cash a branch may take above the bill (kept as the advance)
   payStyle        String         @default("cash") @map("pay_style")
   pinLat          Decimal?       @map("pin_lat") @db.Decimal(9, 6)
   pinLng          Decimal?       @map("pin_lng") @db.Decimal(9, 6)
@@ -178,6 +183,7 @@ model Customer {
   approvedById    String?        @map("approved_by_id") @db.Uuid
   addedById       String?        @map("added_by_id") @db.Uuid
   addedVia        String         @default("staff") @map("added_via") // staff | app
+  salesPersonId   String?        @map("sales_person_id") @db.Uuid // who brought the customer in
   openingBottles  Int            @default(0) @map("opening_bottles") // 19L bottles already with the customer when set up
   passwordHash    String?        @map("password_hash")
   mustSetPassword Boolean        @default(true) @map("must_set_password")
@@ -185,6 +191,7 @@ model Customer {
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   area           ServiceArea?        @relation(fields: [areaId], references: [id])
+  salesPerson    SalesPerson?        @relation(fields: [salesPersonId], references: [id])
   prices         CustomerPrice[]
   statusLog      CustomerStatusLog[]
   accounts       Account[]
@@ -194,9 +201,23 @@ model Customer {
   notifications  Notification[]
   pointsEntries  PointsEntry[]
   storeOrders    StoreOrder[]
+  discounts      CustomerDiscount[]
 
   @@index([areaId])
+  @@index([salesPersonId])
   @@map("customers")
+}
+
+// people who bring customers in (they need no sign-in)
+model SalesPerson {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customers Customer[]
+
+  @@map("sales_people")
 }
 
 // each customer's own prices (copied from his area on approval; the owner can override with an effective date)
@@ -215,6 +236,23 @@ model CustomerPrice {
 
   @@unique([customerId, productId, effectiveFrom])
   @@map("customer_prices")
+}
+
+// rupees off the branch's counter price per refill (19L, 13L, open water per litre) for one customer (owner only)
+model CustomerDiscount {
+  id            String   @id @default(uuid()) @db.Uuid
+  customerId    String   @map("customer_id") @db.Uuid
+  productId     String   @map("product_id")
+  amount        Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  setById       String?  @map("set_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@unique([customerId, productId, effectiveFrom])
+  @@map("customer_discounts")
 }
 
 model CustomerStatusLog {
@@ -289,7 +327,8 @@ model Transaction {
   data        Json     @default("{}") // type-specific details (items, empties, approval state, …)
   clientId    String?  @unique @map("client_id") // idempotency key from the phone (rider offline queue)
 
-  lines TransactionLine[]
+  lines      TransactionLine[]
+  stockMoves StockMove[]
 
   @@index([postingDate])
   @@index([customerId, postingDate])
@@ -435,10 +474,25 @@ model OffDayBooking {
   deliveryTxId String?      @map("delivery_tx_id") @db.Uuid
 
   customer Customer @relation(fields: [customerId], references: [id])
+  reads    OffDayRead[]
 
   @@index([forDate, status])
   @@index([customerId])
   @@map("offday_bookings")
+}
+
+// off-day bookings a staff member has marked as read in Notifications
+model OffDayRead {
+  userId    String   @map("user_id") @db.Uuid
+  bookingId String   @map("booking_id") @db.Uuid
+  readAt    DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  booking OffDayBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@id([userId, bookingId])
+  @@index([bookingId])
+  @@map("offday_reads")
 }
 
 // a planned stop that was not delivered, with the reason (customer is alerted when the admin closes the day)
@@ -459,7 +513,7 @@ model Visit {
   @@map("visits")
 }
 
-// ------------------------------------------------------------------ handovers (cash from one person to another)
+// ------------------------------------------------------------------ handovers (cash or stock from one person to another, or cash into JazzCash / bank)
 
 enum HandoverStatus {
   OPEN
@@ -471,9 +525,15 @@ enum HandoverStatus {
 model Handover {
   id            String         @id @default(uuid()) @db.Uuid
   ref           String         @unique @default(dbgenerated("('HO-'::text || lpad((nextval('handover_ref_seq'::regclass))::text, 6, '0'::text))"))
-  fromUserId    String         @map("from_user_id") @db.Uuid
-  toUserId      String         @map("to_user_id") @db.Uuid
-  amount        Int
+  kind          String         @default("CASH") // CASH | STOCK
+  fromUserId    String         @map("from_user_id") @db.Uuid // who sent it
+  toUserId      String?        @map("to_user_id") @db.Uuid // cash to a person
+  toAccount     String?        @map("to_account") // cash deposited into jazz | bank (the accountant or owner confirms)
+  tid           String?        // transaction ID of that deposit
+  fromHolder    String?        @map("from_holder") // stock: branch code, or ADM for the admin and riders
+  toHolder      String?        @map("to_holder")
+  items         Json? // stock: [{productId, qty}]
+  amount        Int // cash; 0 for stock
   note          String?
   status        HandoverStatus @default(OPEN)
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -487,6 +547,43 @@ model Handover {
   @@index([fromUserId])
   @@index([toUserId])
   @@map("handovers")
+}
+
+// ------------------------------------------------------------------ stock (bottles and caps for sale)
+
+// Every movement of stock. The quantity a holder has is the sum of his moves. Holders: a branch code
+// (MB = the owner's Master branch) or ADM (admin and riders).
+model StockMove {
+  id            String   @id @default(uuid()) @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  holder        String
+  productId     String   @map("product_id")
+  qty           Int // + in, - out
+  postingDate   DateTime @map("posting_date") @db.Date
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  product     Product     @relation(fields: [productId], references: [id])
+
+  @@index([holder, productId])
+  @@index([transactionId])
+  @@map("stock_moves")
+}
+
+// ------------------------------------------------------------------ where the branch rep is while signed in
+
+// the latest position only; BLOCKED stops the rep's entries until he allows location again
+model StaffLocation {
+  userId    String   @id @map("user_id") @db.Uuid
+  status    String // ON | BLOCKED | UNAVAILABLE (no https or no GPS) | OFF (signed out)
+  lat       Decimal? @db.Decimal(9, 6)
+  lng       Decimal? @db.Decimal(9, 6)
+  accuracy  Int? // metres
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("staff_locations")
 }
 
 // ------------------------------------------------------------------ customer app (Phase 4)
@@ -545,6 +642,9 @@ model LoyaltyRule {
   id            String   @id @default(uuid()) @db.Uuid
   effectiveFrom DateTime @unique @map("effective_from") @db.Date
   per19         Int      @map("per_19") // points per 19L bottle delivered or refilled
+  points        Json     @default("{}") // points per unit of the other products: {productId: points}
+  signupPts     Int      @default(0) @map("signup_pts") // one-time bonus for a new customer (0 = none)
+  signupAfter   Int      @default(0) @map("signup_after") // ... once he has had this many 19L bottles
   setById       String?  @map("set_by_id") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 

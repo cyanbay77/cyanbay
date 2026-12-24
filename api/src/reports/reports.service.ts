@@ -7,9 +7,10 @@ import { BottlesService } from '../bottles/bottles.service';
 import { DeliveriesService } from '../deliveries/deliveries.service';
 
 /** One sold line (a delivery, counter sale or no-QR sale), flattened for the reports. */
-interface Sold {
+export interface Sold {
   date: string; branchId: string | null; areaId: string | null; customerId: string | null; channel: Channel;
   r19: number; r13: number; openL: number; litres: number; offday: number; revenue: number;
+  parts: { productId: string; qty: number; litres: number; sales: number }[]; // per product; an off-day charge is counted with the 19L bottles
 }
 type Channel = 'Delivery' | 'Off-day delivery' | 'Counter' | 'No-QR';
 const CHANNELS: Channel[] = ['Delivery', 'Off-day delivery', 'Counter', 'No-QR'];
@@ -21,11 +22,11 @@ export const SEGMENT_DEFAULTS = { newDays: 30, slippingDays: 21, lostDays: 60, h
 export type SegmentSettings = typeof SEGMENT_DEFAULTS;
 export const SEGMENTS = ['New', 'Heavy', 'Regular', 'Occasional', 'Slipping', 'Lost'] as const;
 
-const ym = (d: string) => d.slice(0, 7);
-const monthEnd = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
-const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+export const ym = (d: string) => d.slice(0, 7);
+export const monthEnd = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
+export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
-const isMonth = (m?: string): m is string => !!m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+export const isMonth = (m?: string): m is string => !!m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
 export function monthsBetween(from: string, to: string) {
   const out: string[] = [];
   let [y, m] = from.split('-').map(Number);
@@ -33,7 +34,7 @@ export function monthsBetween(from: string, to: string) {
   while (y < ty || (y === ty && m <= tm)) { out.push(`${y}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; y++; } }
   return out;
 }
-function range(from?: string, to?: string) {
+export function range(from?: string, to?: string) {
   const t = to && isIsoDate(to) ? to : todayPk();
   const f = from && isIsoDate(from) ? from : t.slice(0, 8) + '01';
   if (f > t) throw new BadRequestException('The start date is after the end date.');
@@ -49,7 +50,7 @@ function range(from?: string, to?: string) {
 export class ReportsService {
   constructor(private prisma: PrismaService, private audit: AuditService, private bottles: BottlesService, private deliveries: DeliveriesService) {}
 
-  private async scope(a: Actor) {
+  async scope(a: Actor) {
     const owner = a.role === 'OWNER';
     const branches = await this.prisma.branch.findMany({ orderBy: [{ isMaster: 'desc' }, { name: 'asc' }] });
     const visible = branches.filter((b) => owner || !b.isMaster);
@@ -58,7 +59,7 @@ export class ReportsService {
 
   // ------------------------------------------------------------------ sold lines
 
-  private async sold(from: string, to: string): Promise<Sold[]> {
+  async sold(from: string, to: string): Promise<Sold[]> {
     const txs = await this.prisma.transaction.findMany({
       where: { status: 'POSTED', type: { in: ['sale', 'counterSale', 'noqrSale'] }, postingDate: { gte: toDbDate(from), lte: toDbDate(to) } },
       select: { id: true, type: true, postingDate: true, branchId: true, createdById: true, customerId: true, data: true },
@@ -82,7 +83,7 @@ export class ReportsService {
       const ra = t.createdById ? riderArea.get(t.createdById) : null;
       const branchId = t.branchId ?? ca?.branchId ?? (t.createdById ? userBranch.get(t.createdById) : null) ?? ra?.branchId ?? null;
       const channel: Channel = t.type === 'counterSale' ? 'Counter' : t.type === 'noqrSale' ? 'No-QR' : d.offDayBookingId ? 'Off-day delivery' : 'Delivery';
-      const s: Sold = { date: fromDbDate(t.postingDate)!, branchId, areaId: ca?.areaId ?? ra?.id ?? null, customerId, channel, ...zero() };
+      const s: Sold = { date: fromDbDate(t.postingDate)!, branchId, areaId: ca?.areaId ?? ra?.id ?? null, customerId, channel, ...zero(), parts: [] };
       for (const i of (d.items || []) as { productId: string; qty: number; rate?: number }[]) {
         const q = Number(i.qty) || 0;
         if (i.productId === 'R19') s.r19 += q;
@@ -91,8 +92,14 @@ export class ReportsService {
         if (i.productId === 'OFF') s.offday += q * (i.rate ?? 0);
         s.litres += q * (litres.get(i.productId) ?? 0);
         if (i.rate != null) s.revenue += q * i.rate;
+        const l = q * (litres.get(i.productId) ?? 0), part = i.productId === 'OFF' ? s.parts.find((p) => p.productId === 'R19') : null;
+        if (part) part.sales += q * (i.rate ?? 0); else s.parts.push({ productId: i.productId, qty: q, litres: l, sales: q * (i.rate ?? 0) });
       }
-      if (t.type === 'noqrSale' && alloc) s.revenue = Number(alloc.data?.bill ?? 0); // priced when allocated to a customer
+      if (t.type === 'noqrSale' && alloc) { // priced when allocated to a customer
+        s.revenue = Number(alloc.data?.bill ?? 0);
+        let left = s.revenue;
+        s.parts.forEach((p, i) => { p.sales = i === s.parts.length - 1 ? left : Math.round((s.revenue * p.litres) / (s.litres || 1)); left -= p.sales; });
+      }
       return s;
     });
   }
@@ -143,6 +150,24 @@ export class ReportsService {
       }
     }
     return out.reverse();
+  }
+
+  /** Water sold at a branch between two dates (counter and deliveries), in litres. */
+  async litresAt(branchId: string, from: string, to: string) {
+    return from > to ? 0 : (await this.sold(from, to)).filter((s) => s.branchId === branchId).reduce((t, s) => t + s.litres, 0);
+  }
+
+  /**
+   * The meter on one day at a branch: where it stood in the morning (the last reading, plus what was sold on days without one),
+   * what was sold that day, and the accepted difference (the branch's percentage of the litres sold).
+   */
+  async meterDay(b: { id: string; meterStart: number; meterLossPct: unknown; openedOn: Date | null }, date: string) {
+    const last = await this.prisma.meterReading.findFirst({ where: { branchId: b.id, date: { lt: toDbDate(date) } }, orderBy: { date: 'desc' } });
+    const saved = await this.prisma.meterReading.findUnique({ where: { branchId_date: { branchId: b.id, date: toDbDate(date) } } });
+    const since = last ? addDays(fromDbDate(last.date)!, 1) : fromDbDate(b.openedOn) ?? addDays(date, -365);
+    const lowest = last?.reading ?? b.meterStart, open = lowest + Math.round(await this.litresAt(b.id, since, addDays(date, -1)));
+    const sold = Math.round(await this.litresAt(b.id, date, date)), pct = Number(b.meterLossPct);
+    return { last: last ? { date: fromDbDate(last.date), reading: last.reading } : null, lowest, open, sold, pct, allowed: Math.round((sold * pct) / 100), saved: saved?.reading ?? null, note: saved?.note ?? null };
   }
 
   async meterReadings(a: Actor, branch?: string) {
@@ -265,7 +290,7 @@ export class ReportsService {
   // ------------------------------------------------------------------ customers
 
   /** Water balance, deposit and bottles for every customer (used by balances, areas and segments). */
-  private async customerFigures(customerIds?: string[]) {
+  async customerFigures(customerIds?: string[]) {
     const bal = await this.prisma.$queryRawUnsafe<{ customer_id: string; code: string; balance: bigint }[]>(
       `SELECT a.customer_id, a.code, b.balance FROM account_balances b JOIN accounts a ON a.id = b.account_id WHERE a.customer_id IS NOT NULL`);
     const bottles = await this.prisma.$queryRawUnsafe<{ customer_id: string; n: bigint }[]>(
@@ -275,15 +300,12 @@ export class ReportsService {
     const get = (id: string) => out.get(id) ?? out.set(id, { water: 0, depositPaid: 0, bottles: 0, depositNeeded: 0, depositDue: 0 }).get(id)!;
     for (const r of bal) { const f = get(r.customer_id); if (r.code.startsWith('ar:')) f.water = Number(r.balance); else if (r.code.startsWith('dep:')) f.depositPaid = -Number(r.balance); }
     for (const r of bottles) get(r.customer_id).bottles = Number(r.n);
-    for (const [id, f] of out) {
-      if (customerIds && !customerIds.includes(id)) continue;
-      if (f.bottles || f.depositPaid) { const w = await this.bottles.walk(id); f.depositNeeded = w.needed; }
-      f.depositDue = f.depositNeeded - f.depositPaid;
-    }
+    const walked = await this.bottles.walkAll(customerIds);
+    for (const [id, f] of out) { f.depositNeeded = walked.get(id)?.needed ?? 0; f.depositDue = f.depositNeeded - f.depositPaid; }
     return out;
   }
 
-  private async visibleCustomers(a: Actor, areaId?: string) {
+  async visibleCustomers(a: Actor, areaId?: string) {
     const sc = await this.scope(a);
     const cs = await this.prisma.customer.findMany({ where: { status: { in: ['ACTIVE', 'DEACTIVATION_REQUESTED', 'DEACTIVATED'] }, ...(areaId ? { areaId } : {}) }, include: { area: { include: { branch: true } } }, orderBy: { number: 'asc' } });
     return cs.filter((c) => sc.owner || !c.area?.branch?.isMaster);
@@ -294,7 +316,7 @@ export class ReportsService {
     const figs = await this.customerFigures(cs.map((c) => c.id));
     const last = await this.prisma.$queryRawUnsafe<{ customer_id: string; d: Date }[]>(
       `SELECT customer_id, MAX(posting_date) AS d FROM transactions WHERE status = 'POSTED' AND customer_id IS NOT NULL AND method IS NOT NULL AND amount > 0
-         AND type IN ('payment', 'sale', 'counterSale', 'receipt', 'rental') GROUP BY customer_id`);
+         AND type IN ('payment', 'sale', 'counterSale', 'bottleSale', 'receipt', 'rental') GROUP BY customer_id`);
     const lastPaid = new Map(last.map((r) => [r.customer_id, fromDbDate(r.d)]));
     const today = todayPk();
     const rows = cs.map((c) => {
@@ -467,7 +489,7 @@ export class ReportsService {
       { key: 'returns', label: 'Bottle returns waiting for approval', count: returns, blocking: true, link: '/approvals' },
       { key: 'noqr', label: 'No-QR sales not allocated', count: noqr, blocking: true, link: '/approvals' },
       { key: 'moves', label: 'Balance moves waiting for approval', count: moves, blocking: true, link: '/approvals' },
-      { key: 'handovers', label: 'Cash handovers in transit', count: handovers, blocking: true, link: '/handovers' },
+      { key: 'handovers', label: 'Handovers in transit (cash and stock)', count: handovers, blocking: true, link: '/handovers' },
       { key: 'notices', label: 'Customer payment notices not checked', count: notices, blocking: false, link: '/bank' },
       { key: 'orders', label: 'Store orders not delivered', count: orders, blocking: false, link: '/store' },
       { key: 'complaints', label: 'Open complaints', count: complaints, blocking: false, link: '/approvals' },
@@ -510,6 +532,9 @@ export class ReportsService {
       };
     });
     const unpinned = cs.filter((c) => c.pinLat == null && stops.has(c.id)).map((c) => ({ id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, area: c.area?.name ?? null }));
-    return { date, pins, unpinned, withoutPin: cs.filter((c) => c.pinLat == null).length };
+    const staff = (await this.prisma.staffLocation.findMany({ where: { status: { not: 'OFF' }, user: { active: true, role: 'BRANCH_REP' } }, include: { user: { include: { branch: true } } } }))
+      .filter((l) => a.role === 'OWNER' || !l.user.branch?.isMaster)
+      .map((l) => ({ id: l.userId, name: l.user.name, phone: l.user.phone, branch: l.user.branch?.name ?? null, status: l.status, lat: l.lat != null ? Number(l.lat) : null, lng: l.lng != null ? Number(l.lng) : null, at: l.updatedAt }));
+    return { date, pins, staff, unpinned, withoutPin: cs.filter((c) => c.pinLat == null).length };
   }
 }

@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config.dart';
 import '../format.dart';
 import '../providers.dart';
+import '../widgets/app_header.dart';
+import 'profile_screen.dart';
+import 'home_screen.dart';
 
-/// Cash (water bill), Bottles, Deposit, Points. Newest first.
+/// All (water bill and deposit in one table), Bottles, Points. Tables run oldest first, opening balance at the top.
+/// Cash follows Figma "Statement – Cash - this month"; the other tabs follow the "improved" statement frames.
 class StatementScreen extends ConsumerStatefulWidget {
   const StatementScreen({super.key});
   @override
@@ -13,6 +18,7 @@ class StatementScreen extends ConsumerStatefulWidget {
 
 class _StatementScreenState extends ConsumerState<StatementScreen> {
   String period = 'month';
+  String allPeriod = '7'; // All tab: last 7, 30 or 60 days
 
   String? get from {
     final t = DateTime.parse(todayPk());
@@ -21,45 +27,53 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
     return null;
   }
 
+  /// First day shown on the All tab: today minus 7, 30 or 60 days.
+  String get allFrom => DateTime.parse(todayPk()).subtract(Duration(days: int.parse(allPeriod))).toIso8601String().substring(0, 10);
+
   @override
   Widget build(BuildContext context) {
-    final kind = ref.watch(statementKindProvider);
-    return RefreshIndicator(
-      onRefresh: () async => refreshAll(ref),
-      child: ListView(padding: const EdgeInsets.all(14), children: [
-        SegmentedButton<String>(
-          segments: const [ButtonSegment(value: 'cash', label: Text('Cash')), ButtonSegment(value: 'bottles', label: Text('Bottles')), ButtonSegment(value: 'deposit', label: Text('Deposit')), ButtonSegment(value: 'points', label: Text('Points'))],
-          selected: {kind}, showSelectedIcon: false,
-          onSelectionChanged: (s) => ref.read(statementKindProvider.notifier).state = s.first,
-        ),
-        const SizedBox(height: 10),
-        if (kind != 'deposit') Wrap(spacing: 8, children: [
-          for (final p in const [('month', 'This month'), ('last', 'Last 30 days'), ('all', 'Since account opened')]) ChoiceChip(label: Text(p.$2), selected: period == p.$1, onSelected: (_) => setState(() => period = p.$1)),
+    // Cash and Deposit are hidden for now (the All tab covers both); anything still asking for them gets All.
+    final asked = ref.watch(statementKindProvider);
+    final kind = asked == 'cash' || asked == 'deposit' ? 'all' : asked;
+    final home = ref.watch(homeProvider).valueOrNull;
+    final name = home == null ? '' : (home['customer'] as Map)['name'] as String;
+    final periods = _Periods(value: period, onChanged: (p) => setState(() => period = p));
+    final allPeriods = _Periods(value: allPeriod, items: _Periods.days, onChanged: (p) => setState(() => allPeriod = p));
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(fontFamily: _inter, height: 1.21),
+        child: Column(children: [
+          AppHeader(name: name, onQr: () => showQr(ref), onOffDay: () => orderOffDay(context, ref)),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () async => refreshAll(ref),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
+                _Tabs(value: kind, onChanged: (k) => ref.read(statementKindProvider.notifier).state = k),
+                const SizedBox(height: 16),
+                if (kind == 'all') _All(from: allFrom, periods: allPeriods, home: home),
+                if (kind == 'bottles') _Bottles(from: from, periods: periods),
+                if (kind == 'points') _Points(from: from, periods: periods),
+              ]),
+            ),
+          ),
         ]),
-        const SizedBox(height: 10),
-        if (kind == 'cash') _Cash(from: from),
-        if (kind == 'bottles') _Bottles(from: from),
-        if (kind == 'deposit') const _Deposit(),
-        if (kind == 'points') _Points(from: from),
-      ]),
+      ),
     );
   }
 }
 
-Widget _row(String title, String sub, String amount, int color, String right) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFEEF3F4)))),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)), Text(sub, style: const TextStyle(fontSize: 11, color: Color(CB.muted)))])),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(amount, style: TextStyle(fontWeight: FontWeight.w700, color: Color(color))), Text(right, style: const TextStyle(fontSize: 11, color: Color(CB.muted)))]),
-      ]),
-    );
+const _inter = 'Inter';
+const _border = Color(0xFFDCE7EA);
+const _divider = Color(0xFFEEF3F4);
+const _tint = Color(0xFFF6FAFB);
 
-String _what(Map r) {
+/// What a cash statement row was, in words (also used by Recent Statement on Home).
+String statementTitle(Map r) {
   final t = r['type'], note = (r['note'] ?? '') as String;
   switch (t) {
-    case 'sale': return r['debit'] > 0 ? 'Delivery · $note' : 'Paid on delivery (cash)';
-    case 'counterSale': return r['debit'] > 0 ? 'Branch refill · $note' : 'Paid at the branch (cash)';
+    case 'sale': return r['debit'] > 0 ? 'Delivery · $note' : 'Paid on delivery · cash';
+    case 'counterSale': return r['debit'] > 0 ? 'Branch refill · $note' : 'Paid at the branch · cash';
     case 'payment': return 'Payment${note.isNotEmpty ? ' · $note' : ''}';
     case 'storeSale': return note;
     case 'balMove': return r['credit'] > 0 ? 'Moved from your deposit' : 'Moved to your deposit';
@@ -68,104 +82,732 @@ String _what(Map r) {
   }
 }
 
+/// "14 Dec · TX-5521" (the reference is left out when a line has none).
+String _sub(String date, Object? ref) => [shortDate(date), if (ref != null && '$ref'.isNotEmpty) '$ref'].join(' · ');
+
+// ── Shared pieces ──────────────────────────────────────────────────────────────
+
+/// All · Bottles · Points, as a segmented control (Figma "Statement tabs").
+/// Cash and Deposit are hidden for now; to bring them back, add ('cash', 'Cash') and ('deposit', 'Deposit') here
+/// and their lines back in StatementScreen.build.
+class _Tabs extends StatelessWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+  const _Tabs({required this.value, required this.onChanged});
+  static const _items = [('all', 'All'), ('bottles', 'Bottles'), ('points', 'Points')];
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(color: const Color(0xFFE6EEF0), borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          for (var i = 0; i < _items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 4),
+            Expanded(
+              child: Semantics(
+                selected: _items[i].$1 == value,
+                button: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(_items[i].$1),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _items[i].$1 == value ? Colors.white : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                      boxShadow: _items[i].$1 == value ? const [BoxShadow(color: Color(0x260F2A33), offset: Offset(0, 1), blurRadius: 1.5)] : null,
+                    ),
+                    child: Text(_items[i].$2,
+                        style: TextStyle(fontSize: 12, fontWeight: _items[i].$1 == value ? FontWeight.w700 : FontWeight.w600, color: Color(_items[i].$1 == value ? CB.teal : CB.muted))),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      );
+}
+
+/// This month · Last 30 days · Since account opened (or another set of chips, like [days] on the All tab).
+class _Periods extends StatelessWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+  final List<(String, String)> _items;
+  const _Periods({required this.value, required this.onChanged, List<(String, String)> items = _Periods.standard}) : _items = items;
+  static const standard = [('month', 'This month'), ('last', 'Last 30 days'), ('all', 'Since account opened')];
+  static const days = [('7', 'Last 7 days'), ('30', 'Last 30 days'), ('60', 'Last 60 days')];
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          for (var i = 0; i < _items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Semantics(
+              selected: _items[i].$1 == value,
+              button: true,
+              child: GestureDetector(
+                onTap: () => onChanged(_items[i].$1),
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _items[i].$1 == value ? const Color(0xFFE3F3F5) : Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: _items[i].$1 == value ? const Color(CB.teal) : const Color(0xFFC6D7DB), width: _items[i].$1 == value ? 2 : 1),
+                  ),
+                  child: Text(_items[i].$2,
+                      style: TextStyle(fontSize: 12, fontWeight: _items[i].$1 == value ? FontWeight.w600 : FontWeight.w400, color: Color(_items[i].$1 == value ? CB.teal : CB.muted))),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      );
+}
+
+class _Card extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  const _Card({required this.child, this.padding = EdgeInsets.zero});
+  @override
+  Widget build(BuildContext context) => Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        // Border in front, so tinted bands at the top and bottom don't cover it.
+        foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+        padding: padding,
+        child: child,
+      );
+}
+
+/// Summary card: small label, big number, then a line of explanation (and anything extra).
+class _Summary extends StatelessWidget {
+  final String label, value;
+  final Color color;
+  final String? text;
+  final Widget? trailing;
+  final List<Widget> extra;
+  const _Summary({required this.label, required this.value, required this.color, this.text, this.trailing, this.extra = const []});
+  @override
+  Widget build(BuildContext context) => _Card(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(CB.muted))),
+              const SizedBox(height: 4),
+              Text(value, style: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 28, color: color)),
+            ])),
+            if (trailing != null) trailing!,
+          ]),
+          ...extra,
+          if (text != null) ...[
+            const SizedBox(height: 8),
+            Text(text!, style: const TextStyle(fontSize: 12, height: 1.45, color: Color(CB.muted))),
+          ],
+        ]),
+      );
+}
+
+/// Section title, the period chips, then the table.
+class _History extends StatelessWidget {
+  final String title;
+  final _Periods periods;
+  final Widget table;
+  final String? footnote;
+  const _History({required this.title, required this.periods, required this.table, this.footnote});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+          const SizedBox(height: 10),
+          periods,
+          const SizedBox(height: 10),
+          table,
+          if (footnote != null) ...[
+            const SizedBox(height: 10),
+            Text(footnote!, style: const TextStyle(fontSize: 11, height: 1.5, color: Color(CB.muted))),
+          ],
+        ]),
+      );
+}
+
+/// Grey band at the top or bottom of a table ("Closing balance", "Now", "At the start").
+class _Band extends StatelessWidget {
+  final String label, value;
+  final bool top, strong, thickTop;
+  const _Band(this.label, this.value, {this.top = false, this.strong = true, this.thickTop = false});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(color: _tint, border: top ? null : Border(top: BorderSide(color: thickTop ? _border : _divider, width: thickTop ? 2 : 1))),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          Expanded(child: Text(label, style: TextStyle(fontSize: strong ? 13 : 12, fontWeight: strong ? FontWeight.w700 : FontWeight.w400, color: Color(strong ? CB.ink : CB.muted)))),
+          Text(value, style: TextStyle(fontSize: strong ? 13 : 12, fontWeight: strong ? FontWeight.w700 : FontWeight.w600, color: Color(strong ? CB.ink : CB.muted))),
+        ]),
+      );
+}
+
+/// Column headings: DETAILS … CHANGE / WITH YOU etc.
+class _Head extends StatelessWidget {
+  final List<(String, double)> right; // label and width
+  final double? leftWidth;
+  final String? leftLabel;
+  final double gap; // space before each right-hand column
+  const _Head(this.right, {this.leftWidth, this.leftLabel, this.gap = 12});
+  static const _style = TextStyle(fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: Color(CB.muted));
+  @override
+  Widget build(BuildContext context) => Container(
+        color: _tint,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(children: [
+          if (leftWidth != null) ...[SizedBox(width: leftWidth, child: Text(leftLabel!.toUpperCase(), style: _style)), const SizedBox(width: 12)],
+          const Expanded(child: Text('DETAILS', style: _style)),
+          for (final r in right) ...[SizedBox(width: gap), SizedBox(width: r.$2, child: Text(r.$1.toUpperCase(), textAlign: TextAlign.right, style: _style))],
+        ]),
+      );
+}
+
+class _Empty extends StatelessWidget {
+  final String text;
+  const _Empty(this.text);
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: _divider))),
+        padding: const EdgeInsets.all(16),
+        child: Text(text, style: const TextStyle(fontSize: 13, color: Color(CB.muted))),
+      );
+}
+
+Widget _loading() => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+Widget _error(Object e) => Padding(padding: const EdgeInsets.all(16), child: Text('$e', style: const TextStyle(color: Color(CB.muted))));
+
+// ── All (water bill + deposit) ─────────────────────────────────────────────────
+
+/// What a deposit line was, in words (Deposit and All tabs).
+String _depositTitle(Map r) {
+  final bc = (r['bottlesChange'] ?? 0) as num, pc = (r['depositPaidChange'] ?? 0) as num;
+  if (r['kind'] == 'deposit-money') {
+    if (r['type'] == 'balMove') return pc > 0 ? 'Moved from your water bill' : 'Moved to your water bill';
+    return pc > 0 ? 'Paid to deposit' : 'Deposit refunded';
+  }
+  return bc > 0 ? '$bc more bottle${bc == 1 ? '' : 's'} with you' : '${bc.abs()} bottle${bc.abs() == 1 ? '' : 's'} returned';
+}
+
+/// "22 Dec · 4:00 PM · TX-5521": the time is left out when the line has none.
+String _subWithTime(String day, Object? at, Object? ref) =>
+    [shortDate(day), if (at != null && '$at'.isNotEmpty) timeLabel('$at'), if (ref != null && '$ref'.isNotEmpty) '$ref'].join(' · ');
+
+String _bottlesText(num n) => n > 0 ? '$n more bottle${n == 1 ? '' : 's'} with you' : '${n.abs()} bottle${n.abs() == 1 ? '' : 's'} returned';
+
+String _methodText(Object? m) => switch (m) { 'jazz' => 'JazzCash', 'bank' => 'bank transfer', 'cash' => 'cash', _ => '' };
+
+/// One row of the All table, from GET /me/statement/combined. The server groups each transaction into at most a
+/// charge row and a cash row (see api/src/statements/combined-statement.ts); here it is only put into words.
+/// [water], [deposit] and [owed] are how much the row adds to what the customer owes (negative = owes less).
+class _AllLine {
+  final String title, date;
+  final Object? ref, at;
+  final num? water, deposit;
+  final num owed;
+  final List<String> notes; // extra detail under the title, e.g. "2 more bottles with you" on a delivery
+  const _AllLine({required this.title, required this.date, required this.owed, this.ref, this.at, this.water, this.deposit, this.notes = const []});
+
+  factory _AllLine.fromServer(Map r) {
+    final part = r['part'], type = r['type'] as String?, note = (r['note'] ?? '') as String;
+    final water = r['water'] as num?, deposit = r['deposit'] as num?;
+    final bottles = r['bottlesChange'] as num?;
+    final how = _methodText(r['method']);
+    String title;
+    final notes = <String>[];
+    if (part == 'move') {
+      title = (water ?? 0) < 0 ? 'Moved from your deposit to your water bill' : 'Moved from your water bill to your deposit';
+    } else if (part == 'charge') {
+      if (water == null) {
+        // bottles only: left, rented, returned, or bottles when the account opened
+        final kinds = List<String>.from(r['moveKinds'] ?? const []);
+        title = kinds.contains('opening') ? 'Bottles when your account opened' : bottles != null && bottles != 0 ? _bottlesText(bottles) : 'Deposit adjustment';
+      } else {
+        title = switch (type) {
+          // the note starts with the items ("4 × R19 · 2 × 19L empties back · cash PKR 2000")
+          'sale' => note.isNotEmpty ? 'Delivery · ${note.split(' · ').first}' : 'Delivery',
+          'noqrAllocation' => 'Delivery',
+          'counterSale' => note.isNotEmpty ? 'Branch refill · $note' : 'Branch refill',
+          'storeSale' => note.isNotEmpty ? note : 'Shop order',
+          _ => note.isNotEmpty ? note : 'Adjustment',
+        };
+        if (bottles != null && bottles != 0) notes.add(_bottlesText(bottles));
+      }
+    } else {
+      title = switch (type) {
+        'sale' || 'noqrAllocation' => 'Paid on delivery${how.isNotEmpty ? ' · $how' : ''}',
+        'counterSale' => 'Paid at the branch${how.isNotEmpty ? ' · $how' : ''}',
+        'payment' => 'Payment${how.isNotEmpty ? ' · $how' : ''}',
+        _ => water == null ? ((deposit ?? 0) <= 0 ? 'Paid to deposit' : 'Deposit refunded') : (note.isNotEmpty ? note : 'Payment'),
+      };
+    }
+    return _AllLine(title: title, notes: notes, date: r['date'] as String, at: r['at'], ref: r['ref'], water: water, deposit: deposit, owed: (r['sum'] as num?) ?? (water ?? 0) + (deposit ?? 0));
+  }
+}
+
+/// Water bill and deposit in one table: Details · Water · Deposit · Sum, oldest first, with the combined opening
+/// balance at the top and closing at the bottom. The server builds the rows and balances (GET /me/statement/combined).
+class _All extends ConsumerWidget {
+  final String? from;
+  final _Periods periods;
+  final Map<String, dynamic>? home;
+  const _All({required this.from, required this.periods, required this.home});
+
+  static String _total(num b) => b > 0 ? amount(b) : b < 0 ? 'Advance ${amount(b)}' : 'Settled';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final water = (home?['water'] as num?) ?? 0, deposit = (home?['deposit'] as num?) ?? 0;
+    final total = (home?['totalToPay'] as num?) ?? water + deposit;
+    final summary = _Summary(
+      label: total > 0 ? 'Total to pay' : total < 0 ? 'Total · advance' : 'Total · settled',
+      value: total == 0 ? '0' : 'PKR ${amount(total)}',
+      color: Color(total > 0 ? CB.red : total < 0 ? CB.green : CB.teal),
+      extra: [
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: _Mini('Water bill', water < 0 ? 'Adv ${amount(water)}' : amount(water))),
+          const SizedBox(width: 8),
+          Expanded(child: _Mini('Deposit', deposit < 0 ? 'Refund ${amount(deposit)}' : amount(deposit))),
+        ]),
+      ],
+      text: 'Your payments clear the water bill first, then the deposit.',
+    );
+
+    final table = ref.watch(combinedStatementProvider(from)).when(
+          loading: _loading,
+          error: (e, _) => _error(e),
+          data: (s) {
+            // Oldest first, as the server sends it; opening and closing are the water bill and deposit together.
+            final lines = [for (final r in List<Map>.from(s['rows'])) _AllLine.fromServer(r)];
+            return _Card(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const _Head([('Water', 56), ('Deposit', 56), ('Sum', 60)], gap: 8),
+                _Band('Opening balance', _total((s['opening'] as Map)['total'] as num), top: true, strong: false),
+                for (final l in lines) _AllRow(l),
+                if (lines.isEmpty) const _Empty('Nothing in this period.'),
+                _Band('Closing balance', _total((s['closing'] as Map)['total'] as num), thickTop: true),
+              ]),
+            );
+          },
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      summary,
+      _History(
+        title: 'Full statement',
+        periods: periods,
+        table: table,
+        footnote: '− adds to what you owe, + reduces it. Sum is the water bill and deposit together for that line, and so are the balances.',
+      ),
+    ]);
+  }
+}
+
+class _AllRow extends StatelessWidget {
+  final _AllLine l;
+  const _AllRow(this.l);
+
+  /// One amount cell. The Sum cell is bold, and shows 0 (not —) for a line that nets to nothing, like a move.
+  static Widget _amt(num? owed, {double width = 56, bool sum = false}) {
+    if (owed == null || (owed == 0 && !sum)) {
+      return SizedBox(width: width, child: const Text('—', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(CB.muted))));
+    }
+    return SizedBox(
+      width: width,
+      child: Text(owed > 0 ? '- ${amount(owed)}' : owed < 0 ? '+ ${amount(owed)}' : '0',
+          textAlign: TextAlign.right,
+          style: TextStyle(fontSize: sum ? 13 : 12, fontWeight: sum ? FontWeight.w700 : FontWeight.w600, color: Color(owed > 0 ? CB.red : owed < 0 ? CB.green : CB.muted))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: _divider))),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+            for (final n in l.notes) ...[const SizedBox(height: 2), Text(n, style: const TextStyle(fontSize: 12, color: Color(0xFF2F5560)))],
+            const SizedBox(height: 3),
+            Text(_subWithTime(l.date, l.at, l.ref), style: const TextStyle(fontSize: 11, color: Color(CB.muted))),
+          ])),
+          const SizedBox(width: 8),
+          _amt(l.water),
+          const SizedBox(width: 8),
+          _amt(l.deposit),
+          const SizedBox(width: 8),
+          _amt(l.owed, width: 60, sum: true),
+        ]),
+      );
+}
+
+// ── Cash ───────────────────────────────────────────────────────────────────────
+
+// Hidden for now (not on the tab bar); kept to bring back.
+// ignore: unused_element
 class _Cash extends ConsumerWidget {
   final String? from;
-  const _Cash({this.from});
+  final _Periods periods;
+  final Map<String, dynamic>? home;
+  const _Cash({required this.from, required this.periods, required this.home});
+
+  static String _bal(num b) => b > 0 ? 'PKR ${amount(b)}' : b < 0 ? 'Advance PKR ${amount(b)}' : 'Settled';
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(statementProvider(from)).when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Text('$e'),
-        data: (s) {
-          final rows = List<Map>.from(s['rows']);
-          return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(color: const Color(0xFFF6FAFB), padding: const EdgeInsets.all(14), child: Row(children: [const Expanded(child: Text('Closing balance', style: TextStyle(fontWeight: FontWeight.w700))), Text(_bal(s['closing']), style: const TextStyle(fontWeight: FontWeight.w700))])),
-            for (final r in rows) _row(_what(r), '${dateLabel(r['postingDate'])} · ${r['ref']}', r['debit'] > 0 ? '+ ${pkr(r['debit'])}' : '− ${pkr(r['credit'])}', r['debit'] > 0 ? CB.red : CB.green, 'Balance ${_bal(r['balance'])}'),
-            if (rows.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('Nothing in this period.', style: TextStyle(color: Color(CB.muted)))),
-            Container(color: const Color(0xFFF6FAFB), padding: const EdgeInsets.all(12), child: Row(children: [const Expanded(child: Text('Opening balance', style: TextStyle(fontSize: 12, color: Color(CB.muted)))), Text(_bal(s['opening']), style: const TextStyle(fontSize: 12))])),
-          ]));
-        },
-      );
-  static String _bal(num b) => b > 0 ? 'You owe ${pkr(b)}' : b < 0 ? 'Advance ${pkr(b)}' : 'Settled';
+  Widget build(BuildContext context, WidgetRef ref) {
+    final water = (home?['water'] as num?) ?? 0, limit = (home?['creditLimit'] as num?) ?? 0;
+    final summary = _Summary(
+      label: water > 0 ? 'Water bill · you owe' : water < 0 ? 'Water bill · advance' : 'Water bill · settled',
+      value: water > 0 ? '- ${amount(water)}' : water < 0 ? '+ ${amount(water)}' : '0',
+      color: Color(water > 0 ? CB.red : water < 0 ? CB.green : CB.teal),
+      text: water < 0
+          ? 'Your advance pays for your next deliveries. Credit limit PKR ${amount(limit)}.'
+          : 'Credit limit PKR ${amount(limit)}. Pay the rider in cash, or send it by JazzCash or bank transfer.',
+    );
+    final table = ref.watch(statementProvider(from)).when(
+          loading: _loading,
+          error: (e, _) => _error(e),
+          data: (s) {
+            final rows = List<Map>.from(s['rows']);
+            return _Card(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _Band('Closing balance', _bal(s['closing']), top: true),
+                for (final r in rows) _CashLine(r),
+                if (rows.isEmpty) const _Empty('Nothing in this period.'),
+                _Band('Opening balance', _bal(s['opening']), strong: false, thickTop: true),
+              ]),
+            );
+          },
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [summary, _History(title: 'Cash statement', periods: periods, table: table)]);
+  }
 }
+
+class _CashLine extends StatelessWidget {
+  final Map r;
+  const _CashLine(this.r);
+  @override
+  Widget build(BuildContext context) {
+    final charge = (r['debit'] as num) > 0;
+    final bal = r['balance'] as num;
+    return Container(
+      decoration: const BoxDecoration(border: Border(top: BorderSide(color: _divider))),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(statementTitle(r), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+          const SizedBox(height: 3),
+          Text(_sub(r['postingDate'], r['ref']), style: const TextStyle(fontSize: 11, color: Color(CB.muted))),
+        ])),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 88,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(charge ? '- ${amount(r['debit'])}' : '+ ${amount(r['credit'])}',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(charge ? CB.red : CB.green))),
+            const SizedBox(height: 3),
+            Text(bal < 0 ? 'Adv ${amount(bal)}' : 'Bal ${amount(bal)}', style: const TextStyle(fontSize: 11, color: Color(CB.muted))),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+// ── Bottles ────────────────────────────────────────────────────────────────────
 
 class _Bottles extends ConsumerWidget {
   final String? from;
-  const _Bottles({this.from});
+  final _Periods periods;
+  const _Bottles({required this.from, required this.periods});
+  static const _names = {'delivery': 'Delivery', 'empties': 'Empties taken back', 'rental': 'Bottles rented', 'return': 'Bottles returned at the branch', 'opening': 'Bottles when your account opened', 'adjust': 'Adjustment'};
+
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(bottlesProvider).when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Text('$e'),
+        loading: _loading,
+        error: (e, _) => _error(e),
         data: (s) {
-          final rows = List<Map>.from(s['rows']).where((r) => r['kind'] != 'deposit-money' && (r['bottlesChange'] ?? 0) != 0 && (from == null || (r['date'] as String).compareTo(from!) >= 0)).toList();
-          const names = {'delivery': 'Delivery', 'empties': 'Empties taken back', 'rental': 'Bottles rented', 'return': 'Bottles returned at the branch', 'opening': 'Bottles when your account opened', 'adjust': 'Adjustment'};
+          final rows = List<Map>.from(s['rows'])
+              .where((r) => r['kind'] != 'deposit-money' && (r['bottlesChange'] ?? 0) != 0 && (from == null || (r['date'] as String).compareTo(from!) >= 0))
+              .toList();
+          final now = s['bottles'] as num;
+          // Before the oldest line shown (rows are newest first).
+          final start = rows.isEmpty ? now : (rows.last['bottles'] as num) - (rows.last['bottlesChange'] as num);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('19L bottles with you: ${s['bottles']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const Text('Only visits that changed the count are listed: a swap of full for empty is not.', style: TextStyle(fontSize: 12, color: Color(CB.muted))),
-            const SizedBox(height: 8),
-            Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final r in rows) _row(names[r['kind']] ?? r['kind'], dateLabel(r['date']), '${r['bottlesChange'] > 0 ? '+' : '−'}${(r['bottlesChange'] as num).abs()}', r['bottlesChange'] > 0 ? CB.red : CB.green, 'With you ${r['bottles']}'),
-              if (rows.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('No change in your bottles in this period.', style: TextStyle(color: Color(CB.muted)))),
-            ])),
+            _Summary(
+              label: '19L bottles with you',
+              value: '$now',
+              color: const Color(CB.teal),
+              text: 'Cyan Bay 19L bottles at your place. Only visits that changed the count are listed — a full-for-empty swap is not.',
+            ),
+            _History(
+              title: 'Bottle history',
+              periods: periods,
+              footnote: '+ more bottles left with you (more full given than empties taken back, or rented).  − bottles returned.',
+              table: _Card(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const _Head([('Change', 56), ('With you', 64)]),
+                  _Band('At the start', '$start', top: true, strong: false),
+                  for (final r in rows.reversed) // oldest first
+                    _Row3(
+                      title: _names[r['kind']] ?? '${r['kind']}',
+                      sub: _sub(r['date'], r['ref']),
+                      change: '${(r['bottlesChange'] as num) > 0 ? '+' : '−'}${(r['bottlesChange'] as num).abs()}',
+                      changeColor: Color((r['bottlesChange'] as num) > 0 ? CB.red : CB.green),
+                      value: '${r['bottles']}',
+                    ),
+                  if (rows.isEmpty) const _Empty('No change in your bottles in this period.'),
+                  _Row3(title: 'Now', change: '', value: '$now', band: true),
+                ]),
+              ),
+            ),
           ]);
         },
       );
 }
 
+/// Table row: details (title + sub), change column (56) and value column (64).
+class _Row3 extends StatelessWidget {
+  final String title, change, value;
+  final String? sub;
+  final Color changeColor;
+  final bool band;
+  const _Row3({required this.title, required this.change, required this.value, this.sub, this.changeColor = const Color(CB.ink), this.band = false});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(color: band ? _tint : null, border: const Border(top: BorderSide(color: _divider))),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(fontSize: 13, fontWeight: band ? FontWeight.w700 : FontWeight.w600, color: const Color(CB.ink))),
+            if (sub != null) ...[const SizedBox(height: 3), Text(sub!, style: const TextStyle(fontSize: 11, color: Color(CB.muted)))],
+          ])),
+          const SizedBox(width: 12),
+          SizedBox(width: 56, child: Text(change, textAlign: TextAlign.right, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: changeColor))),
+          const SizedBox(width: 12),
+          SizedBox(width: 64, child: Text(value, textAlign: TextAlign.right, style: TextStyle(fontSize: 13, fontWeight: band ? FontWeight.w700 : FontWeight.w600, color: const Color(CB.ink)))),
+        ]),
+      );
+}
+
+// ── Deposit ────────────────────────────────────────────────────────────────────
+
+// Hidden for now (not on the tab bar); kept to bring back.
+// ignore: unused_element
 class _Deposit extends ConsumerWidget {
-  const _Deposit();
+  final String? from;
+  final _Periods periods;
+  const _Deposit({required this.from, required this.periods});
+
+  static String _due(num d) => d > 0 ? 'To pay ${amount(d)}' : d < 0 ? 'Refund ${amount(d)}' : 'Settled';
+  static Color _dueColor(num d) => Color(d > 0 ? CB.red : d < 0 ? CB.green : CB.muted);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(bottlesProvider).when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Text('$e'),
+        loading: _loading,
+        error: (e, _) => _error(e),
         data: (s) {
           final needed = (s['needed'] as num).toInt(), paid = (s['paid'] as num).toInt(), due = (s['due'] as num).toInt();
-          final rows = List<Map>.from(s['rows']).where((r) => (r['depositNeededChange'] ?? 0) != 0 || (r['depositPaidChange'] ?? 0) != 0).toList();
+          final all = List<Map>.from(s['rows']).where((r) => (r['depositNeededChange'] ?? 0) != 0 || (r['depositPaidChange'] ?? 0) != 0).toList();
+          // Amount still to pay after each line, worked back from today's figure (rows are newest first).
+          final after = <num>[];
+          num d = due;
+          for (final r in all) {
+            after.add(d);
+            d = d - ((r['depositNeededChange'] ?? 0) as num) + ((r['depositPaidChange'] ?? 0) as num);
+          }
+          final shown = [for (var i = 0; i < all.length; i++) if (from == null || (all[i]['date'] as String).compareTo(from!) >= 0) i];
+          final start = shown.isEmpty ? due : after[shown.last] - ((all[shown.last]['depositNeededChange'] ?? 0) as num) + ((all[shown.last]['depositPaidChange'] ?? 0) as num);
+          final pct = needed > 0 ? (paid / needed).clamp(0.0, 1.0) : 1.0;
+
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-              _kv('19L bottles with you', '${s['bottles']}'),
-              _kv('Deposit needed', pkr(needed)),
-              _kv('You have paid', pkr(paid)),
-              const SizedBox(height: 8),
-              ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: needed > 0 ? (paid / needed).clamp(0, 1).toDouble() : 1, minHeight: 10, color: const Color(CB.green), backgroundColor: const Color(0xFFF3D3D0))),
-              const Divider(height: 24),
-              Row(children: [Expanded(child: Text(due > 0 ? 'Still to pay' : due < 0 ? 'Cyan Bay owes you' : 'All settled', style: const TextStyle(fontWeight: FontWeight.w700))), Text(pkr(due), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Color(due > 0 ? CB.red : due < 0 ? CB.green : CB.muted)))]),
-              Align(alignment: Alignment.centerLeft, child: Text(due > 0 ? 'Your payments clear the water bill first, then this deposit.' : due < 0 ? 'You returned bottles you had paid a deposit for.' : 'Your deposit matches the bottles with you.', style: const TextStyle(fontSize: 12, color: Color(CB.muted)))),
-            ]))),
-            const SizedBox(height: 10),
-            Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final r in rows) _row(
-                r['kind'] == 'deposit-money' ? (r['type'] == 'balMove' ? ((r['depositPaidChange'] as num) > 0 ? 'Moved from your water bill' : 'Moved to your water bill') : (r['depositPaidChange'] as num) > 0 ? 'Paid to deposit' : 'Deposit refunded') : ((r['bottlesChange'] as num) > 0 ? '${r['bottlesChange']} more bottle(s) with you' : '${(r['bottlesChange'] as num).abs()} bottle(s) returned'),
-                dateLabel(r['date']),
-                r['kind'] == 'deposit-money' ? '${(r['depositPaidChange'] as num) > 0 ? 'Paid' : 'Out'} ${pkr(r['depositPaidChange'])}' : 'Needed ${(r['depositNeededChange'] as num) > 0 ? '+' : '−'} ${pkr(r['depositNeededChange'])}',
-                r['kind'] == 'deposit-money' ? CB.green : ((r['depositNeededChange'] as num) > 0 ? CB.red : CB.green), ''),
-              if (rows.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('No deposit changes yet.', style: TextStyle(color: Color(CB.muted)))),
-            ])),
+            _Summary(
+              label: due > 0 ? 'Deposit still to pay' : due < 0 ? 'Cyan Bay owes you' : 'Deposit',
+              value: due == 0 ? 'Settled' : 'PKR ${amount(due)}',
+              color: Color(due > 0 ? CB.red : due < 0 ? CB.green : CB.teal),
+              trailing: needed > 0
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(color: const Color(0xFFE8F6EC), borderRadius: BorderRadius.circular(999)),
+                      child: Text('${(pct * 100).round()}% paid', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(CB.green))),
+                    )
+                  : null,
+              extra: [
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(value: pct, minHeight: 8, color: const Color(CB.green), backgroundColor: const Color(0xFFF3D3D0)),
+                ),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(child: _Mini('Bottles', '${s['bottles']}')),
+                  const SizedBox(width: 8),
+                  Expanded(child: _Mini('Needed', amount(needed))),
+                  const SizedBox(width: 8),
+                  Expanded(child: _Mini('Paid', amount(paid))),
+                ]),
+              ],
+              text: due > 0
+                  ? 'Your payments clear the water bill first, then this deposit.'
+                  : due < 0
+                      ? 'You returned bottles you had paid a deposit for.'
+                      : 'Your deposit matches the bottles with you.',
+            ),
+            _History(
+              title: 'Deposit history',
+              periods: periods,
+              footnote: 'Every 19L bottle with you needs a refundable deposit. Bottles already with you keep the rate of the day they went out. Return an empty to reduce it.',
+              table: _Card(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const _Head([('Balance', 96)]),
+                  _DepositRow(title: 'Now', notes: const [], balance: _due(due), balanceColor: _dueColor(due), band: true),
+                  for (final i in shown) _depositRow(all[i], after[i]),
+                  if (shown.isEmpty) const _Empty('No deposit changes in this period.'),
+                  _Band('At the start', _due(start), strong: false, thickTop: true),
+                ]),
+              ),
+            ),
           ]);
         },
       );
-  static Widget _kv(String k, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [Expanded(child: Text(k)), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]));
+
+  static Widget _depositRow(Map r, num dueAfter) {
+    final nc = (r['depositNeededChange'] ?? 0) as num, pc = (r['depositPaidChange'] ?? 0) as num;
+    final money = r['kind'] == 'deposit-money';
+    return _DepositRow(
+      title: _depositTitle(r),
+      notes: [
+        if (nc != 0) ('Deposit needed ${nc > 0 ? '+' : '−'} PKR ${amount(nc)}', Color(nc > 0 ? CB.red : CB.green)),
+        if (pc != 0 && !money) ('${pc > 0 ? 'Paid to deposit' : 'Refunded'} PKR ${amount(pc)}', const Color(CB.green)),
+        if (money) ('${pc > 0 ? '+' : '−'} PKR ${amount(pc)}', Color(pc > 0 ? CB.green : CB.muted)),
+      ],
+      sub: _sub(r['date'], r['ref']),
+      balance: _due(dueAfter),
+      balanceColor: _dueColor(dueAfter),
+    );
+  }
 }
+
+class _DepositRow extends StatelessWidget {
+  final String title, balance;
+  final String? sub;
+  final List<(String, Color)> notes;
+  final Color balanceColor;
+  final bool band;
+  const _DepositRow({required this.title, required this.notes, required this.balance, required this.balanceColor, this.sub, this.band = false});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(color: band ? _tint : null, border: const Border(top: BorderSide(color: _divider))),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(fontSize: 13, fontWeight: band ? FontWeight.w700 : FontWeight.w600, color: const Color(CB.ink))),
+            for (final n in notes) ...[const SizedBox(height: 3), Text(n.$1, style: TextStyle(fontSize: 12, color: n.$2))],
+            if (sub != null) ...[const SizedBox(height: 3), Text(sub!, style: const TextStyle(fontSize: 11, color: Color(CB.muted)))],
+          ])),
+          const SizedBox(width: 12),
+          SizedBox(width: 96, child: Text(balance, textAlign: TextAlign.right, style: TextStyle(fontSize: band ? 13 : 12, fontWeight: FontWeight.w700, color: balanceColor))),
+        ]),
+      );
+}
+
+class _Mini extends StatelessWidget {
+  final String label, value;
+  const _Mini(this.label, this.value);
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: _tint, borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(CB.muted))),
+          const SizedBox(height: 2),
+          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+        ]),
+      );
+}
+
+// ── Points ─────────────────────────────────────────────────────────────────────
 
 class _Points extends ConsumerWidget {
   final String? from;
-  const _Points({this.from});
+  final _Periods periods;
+  const _Points({required this.from, required this.periods});
+  static const _names = {'earn': 'Earned', 'hold': 'Held for a store order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the store', 'expire': 'Expired', 'adjust': 'Adjustment'};
+
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(pointsProvider).when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Text('$e'),
+        loading: _loading,
+        error: (e, _) => _error(e),
         data: (p) {
           final lines = List<Map>.from(p['lines']).where((l) => from == null || (l['date'] as String).compareTo(from!) >= 0).toList();
-          const names = {'earn': 'Earned', 'hold': 'Held for a store order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the store', 'expire': 'Expired', 'adjust': 'Adjustment'};
+          final available = p['available'] as num;
+          final closing = lines.isEmpty ? available : lines.first['balance'] as num;
+          final opening = lines.isEmpty ? available : (lines.last['balance'] as num) - (lines.last['pts'] as num);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('${p['available']} points available', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            if ((p['expiringSoon'] ?? 0) > 0) Text('${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])}. Use them in the Store before then.', style: const TextStyle(color: Color(CB.amber))),
-            const Text('Points last 12 months. They can be used only in the Store.', style: TextStyle(fontSize: 12, color: Color(CB.muted))),
-            const SizedBox(height: 8),
-            Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final l in lines) _row('${names[l['kind']] ?? l['kind']}${l['note'] != null ? ' · ${l['note']}' : ''}', dateLabel(l['date']), '${(l['pts'] as num) > 0 ? '+' : '−'}${(l['pts'] as num).abs()}', (l['pts'] as num) > 0 ? CB.green : CB.red, 'Balance ${l['balance']}'),
-              if (lines.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('No points in this period.', style: TextStyle(color: Color(CB.muted)))),
-            ])),
+            _Summary(
+              label: 'Points free to use',
+              value: '$available',
+              color: const Color(CB.teal),
+              text: 'Points expire 12 months after you earn them and can be used only in the Store.',
+              extra: [
+                if ((p['expiringSoon'] ?? 0) > 0) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(10)),
+                    child: Text('${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Store before then.',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF7A3E06))),
+                  ),
+                ],
+              ],
+            ),
+            _History(
+              title: 'Points history',
+              periods: periods,
+              table: _Card(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const _Head([('Points', 44), ('Bal.', 40)], leftWidth: 48, leftLabel: 'Date'),
+                  _Band('Opening balance', '$opening', top: true, strong: false),
+                  for (final l in lines.reversed) _PointsRow(l, _names), // oldest first
+                  if (lines.isEmpty) const _Empty('No points in this period.'),
+                  _Band('Closing balance', '$closing', thickTop: true),
+                ]),
+              ),
+            ),
           ]);
         },
       );
+}
+
+class _PointsRow extends StatelessWidget {
+  final Map l;
+  final Map<String, String> names;
+  const _PointsRow(this.l, this.names);
+  @override
+  Widget build(BuildContext context) {
+    final pts = l['pts'] as num;
+    return Container(
+      decoration: const BoxDecoration(border: Border(top: BorderSide(color: _divider))),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 48, child: Text(shortDate(l['date']), style: const TextStyle(fontSize: 12, color: Color(CB.muted)))),
+        const SizedBox(width: 12),
+        Expanded(child: Text('${names[l['kind']] ?? l['kind']}${l['note'] != null ? ' · ${l['note']}' : ''}', style: const TextStyle(fontSize: 12, color: Color(CB.ink)))),
+        const SizedBox(width: 12),
+        SizedBox(width: 44, child: Text('${pts > 0 ? '+' : '−'}${pts.abs()}', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(pts > 0 ? CB.green : CB.red)))),
+        const SizedBox(width: 12),
+        SizedBox(width: 40, child: Text('${l['balance']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(CB.ink)))),
+      ]),
+    );
+  }
 }

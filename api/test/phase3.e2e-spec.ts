@@ -125,7 +125,9 @@ describe('Phase 3: management back office', () => {
 
   it('branch rep closes with a cash count; a difference goes to the shortage register', async () => {
     await http.post('/day-close').set(auth(tok.rep)).send({ date: today }).expect(400);
-    const r = await http.post('/day-close').set(auth(tok.rep)).send({ date: today, counts: { cash: 2190 } }).expect(201);
+    const info = (await http.get('/branch/close').set(auth(tok.rep)).expect(200)).body;
+    await http.post('/day-close').set(auth(tok.rep)).send({ date: today, counts: { cash: 2190 } }).expect(400); // this branch has a water meter
+    const r = await http.post('/day-close').set(auth(tok.rep)).send({ date: today, counts: { cash: 2190, meter: info.meter.open + info.meter.sold } }).expect(201);
     expect(r.body.shortage).toBe(-10);
     expect(await balance('cash:' + ids.rep)).toBe(2190);
     expect(await balance('exp:shortage')).toBe(10);
@@ -142,6 +144,6 @@ describe('Phase 3: management back office', () => {
     expect(da.body.jazz).toBeUndefined(); // the admin does not see JazzCash and bank
     expect(da.body.cash.find((x: any) => x.role === 'OWNER')).toBeUndefined();
     const dc = await http.get('/dashboard').set(auth(tok.acct)).expect(200);
-    expect(Object.keys(dc.body).sort()).toEqual(['bank', 'jazz', 'paymentNotices']);
+    expect(Object.keys(dc.body).sort()).toEqual(['bank', 'handovers', 'jazz', 'paymentNotices']);
   });
 });

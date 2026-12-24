@@ -143,10 +143,10 @@ function NoQr({ n, done }: { n: any; done: () => void }) {
 function HandoverCard({ h, done }: { h: any; done: () => void }) {
   return (
     <Card><Group justify="space-between">
-      <div><Text fw={600}>{h.ref} · {pkr(h.amount)} from {h.from}</Text><Text size="sm" c="dimmed">to {h.to} · sent {dateLabel(h.createdAt)} {timeLabel(h.createdAt)}{h.note ? ' · ' + h.note : ''}</Text>
+      <div><Text fw={600}>{h.ref} · {h.what} from {h.from}</Text><Text size="sm" c="dimmed">to {h.to} · sent {dateLabel(h.createdAt)} {timeLabel(h.createdAt)}{h.note ? ' · ' + h.note : ''}</Text>
         <Badge color={h.ageHours >= 24 ? 'red' : 'gray'} variant="light">{h.ageHours >= 24 ? `Overdue · waiting ${Math.floor(h.ageHours)} h` : `Waiting ${h.ageHours} h`}</Badge></div>
       <Group><Button onClick={async () => { try { await post(`/handovers/${h.id}/accept`); ok(h.ref + ' accepted.'); done(); } catch (e) { fail(e); } }}>Accept</Button>
-        <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Reject ' + h.ref + '?', <Stack><Text size="sm">The cash stays with {h.from}.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Reject', async () => { try { await post(`/handovers/${h.id}/reject`, { reason: why }); ok(h.ref + ' rejected.'); done(); } catch (e) { fail(e); } }); }}>Reject</Button></Group>
+        <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Reject ' + h.ref + '?', <Stack><Text size="sm">It stays with {h.from}.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Reject', async () => { try { await post(`/handovers/${h.id}/reject`, { reason: why }); ok(h.ref + ' rejected.'); done(); } catch (e) { fail(e); } }); }}>Reject</Button></Group>
     </Group></Card>
   );
 }

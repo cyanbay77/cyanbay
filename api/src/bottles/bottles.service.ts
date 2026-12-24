@@ -15,6 +15,23 @@ export function effectiveQty(m: Pick<Move, 'qty' | 'approvedQty' | 'status'>): n
   return m.approvedQty != null ? -Math.abs(m.approvedQty) : m.qty;
 }
 
+/** Walks one customer's moves (oldest first): bottles with him and the deposit they need, each at the rate of the day it went out. */
+export function walkMoves(moves: Move[], rate: (day: string) => number) {
+  const stack: { q: number; r: number }[] = [];
+  let extra = 0, bottles = 0;
+  const need = () => stack.reduce((s, x) => s + x.q * x.r, 0) + extra;
+  const steps: { move: Move; change: number; bottles: number; needBefore: number; needAfter: number }[] = [];
+  for (const m of moves) {
+    const n = effectiveQty(m), before = need();
+    if (n > 0) stack.push({ q: n, r: rate(fromDbDate(m.postingDate)!) });
+    if (n < 0) { let k = -n; while (k > 0 && stack.length) { const top = stack[stack.length - 1]; const t = Math.min(k, top.q); top.q -= t; k -= t; if (!top.q) stack.pop(); } }
+    if (n < 0 && m.depositRelease != null) extra += (before - need()) - m.depositRelease; // released by the bottles vs posted by the decision
+    bottles += n;
+    steps.push({ move: m, change: n, bottles, needBefore: before, needAfter: need() });
+  }
+  return { bottles, needed: need(), steps };
+}
+
 /**
  * Bottles with a customer and the deposit they need.
  * Each bottle carries the customer's deposit rate (product DEP) of the day it went out; a bottle back releases the newest first,
@@ -31,23 +48,30 @@ export class BottlesService {
 
   /** Walks the moves. `simulate` replaces one move's outcome (used to preview a decision). */
   async walk(customerId: string, db: Db = this.prisma, simulate?: { moveId: string; approvedQty: number; depositRelease: number | null }) {
-    const moves = await this.moves(customerId, db);
-    const rateCache: Record<string, number> = {};
-    const rate = async (d: Date) => { const k = fromDbDate(d)!; if (rateCache[k] == null) rateCache[k] = (await this.pricing.customerPrices(customerId, k, db)).DEP ?? 0; return rateCache[k]; };
-    const stack: { q: number; r: number }[] = [];
-    let extra = 0, bottles = 0;
-    const need = () => stack.reduce((s, x) => s + x.q * x.r, 0) + extra;
-    const steps: { move: Move; change: number; bottles: number; needBefore: number; needAfter: number }[] = [];
-    for (const m0 of moves) {
-      const m = simulate && simulate.moveId === m0.id ? { ...m0, status: simulate.approvedQty > 0 ? 'POSTED' : 'REJECTED', approvedQty: simulate.approvedQty, depositRelease: simulate.depositRelease } : m0;
-      const n = effectiveQty(m), before = need();
-      if (n > 0) stack.push({ q: n, r: await rate(m.postingDate) });
-      if (n < 0) { let k = -n; while (k > 0 && stack.length) { const top = stack[stack.length - 1]; const t = Math.min(k, top.q); top.q -= t; k -= t; if (!top.q) stack.pop(); } }
-      if (n < 0 && m.depositRelease != null) extra += (before - need()) - m.depositRelease; // released by the bottles vs posted by the decision
-      bottles += n;
-      steps.push({ move: m0, change: n, bottles, needBefore: before, needAfter: need() });
-    }
-    return { bottles, needed: need(), steps };
+    const all = await this.moves(customerId, db);
+    const moves = all.map((m) => simulate && simulate.moveId === m.id ? { ...m, status: simulate.approvedQty > 0 ? 'POSTED' : 'REJECTED', approvedQty: simulate.approvedQty, depositRelease: simulate.depositRelease } : m);
+    const rates: Record<string, number> = {};
+    for (const m of moves) if (effectiveQty(m) > 0) { const k = fromDbDate(m.postingDate)!; rates[k] ??= (await this.pricing.customerPrices(customerId, k, db)).DEP ?? 0; }
+    const w = walkMoves(moves, (d) => rates[d] ?? 0);
+    return { ...w, steps: w.steps.map((s, i) => ({ ...s, move: all[i] })) };
+  }
+
+  /** Bottles and deposit needed for many customers at once (lists and totals): the same walk, with everything read in four queries. */
+  async walkAll(customerIds?: string[]) {
+    const of = customerIds ? { customerId: { in: customerIds } } : {};
+    const [moves, own, areaRates, customers] = await Promise.all([
+      this.prisma.bottleMove.findMany({ where: of, orderBy: [{ postingDate: 'asc' }, { createdAt: 'asc' }] }),
+      this.prisma.customerPrice.findMany({ where: { ...of, productId: 'DEP' }, orderBy: { effectiveFrom: 'asc' } }),
+      this.prisma.areaPrice.findMany({ where: { productId: 'DEP' }, orderBy: { effectiveFrom: 'asc' } }),
+      this.prisma.customer.findMany({ where: customerIds ? { id: { in: customerIds } } : {}, select: { id: true, areaId: true } }),
+    ]);
+    const group = <T,>(rows: T[], key: (r: T) => string) => { const m = new Map<string, T[]>(); for (const r of rows) (m.get(key(r)) ?? m.set(key(r), []).get(key(r))!).push(r); return m; };
+    const byCustomer = group(moves, (m) => m.customerId), ownBy = group(own, (r) => r.customerId), areaBy = group(areaRates, (r) => r.areaId);
+    const on = (rows: { price: number; effectiveFrom: Date }[] | undefined, day: string) => rows?.filter((r) => fromDbDate(r.effectiveFrom)! <= day).pop()?.price;
+    return new Map(customers.map((c) => {
+      const w = walkMoves((byCustomer.get(c.id) ?? []) as any, (day) => on(ownBy.get(c.id), day) ?? on(areaBy.get(c.areaId ?? ''), day) ?? 0);
+      return [c.id, { bottles: w.bottles, needed: w.needed }] as const;
+    }));
   }
 
   /** Deposit paid = credits on the customer's deposit account (it is a liability: Cyan Bay holds the money). */

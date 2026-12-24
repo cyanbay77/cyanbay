@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsInt, IsOptional, IsString, Matches, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CurrentActor, Roles } from '../common/decorators';
 import { Actor } from '../common/auth.types';
@@ -18,6 +18,13 @@ class JournalDto {
   @IsString() @MinLength(5) reason: string;
   @IsArray() @ValidateNested({ each: true }) @Type(() => JournalLineDto) lines: JournalLineDto[];
 }
+class AdjustDto {
+  @IsString() holder: string;
+  @IsIn(['in', 'out']) dir: 'in' | 'out';
+  @IsInt() @Min(1) amount: number;
+  @IsString() @MinLength(5) note: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
+}
 
 @ApiTags('ledger') @ApiBearerAuth()
 @Controller('ledger')
@@ -31,6 +38,9 @@ export class LedgerController {
   account(@CurrentActor() actor: Actor, @Param('code') code: string, @Query('from') from?: string, @Query('to') to?: string) {
     return this.ledger.ledger(actor, code, from, to);
   }
+
+  @Post('adjust') @Roles('OWNER')
+  adjust(@CurrentActor() actor: Actor, @Body() d: AdjustDto) { return this.ledger.adjust(actor, d); }
 
   /** Owner's manual journal entry (corrections, opening balances). Lines must balance. */
   @Post('journal') @Roles('OWNER')

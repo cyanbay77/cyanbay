@@ -25,7 +25,7 @@ class SettleDto { @IsOptional() @IsInt() @Min(1) amount?: number; @IsOptional() 
 export class MoneyController {
   constructor(private money: MoneyService, private moves: BalanceMovesService) {}
 
-  @Get('expense-categories') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP') categories() { return this.money.expenseCategories(); }
+  @Get('expense-categories') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP') categories(@CurrentActor() a: Actor) { return this.money.expenseCategories(a); }
   @Post('expenses') @Roles('OWNER', 'ADMIN', 'BRANCH_REP') expense(@CurrentActor() a: Actor, @Body() d: ExpenseDto) { return this.money.cashExpense(a, d); }
   @Post('bank-entries') @Roles('OWNER', 'ACCOUNTANT') bank(@CurrentActor() a: Actor, @Body() d: BankDto) { return this.money.bankEntry(a, d); }
 

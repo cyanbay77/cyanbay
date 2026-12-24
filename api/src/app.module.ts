@@ -21,6 +21,7 @@ import { CustomersService } from './customers/customers.service';
 import { CustomersController, MeController } from './customers/customers.controller';
 import { DayCloseController } from './day-close/day-close.controller';
 import { BottlesService } from './bottles/bottles.service';
+import { StatementsService } from './statements/statements.service';
 import { BottlesController } from './bottles/bottles.controller';
 import { DeliveriesService } from './deliveries/deliveries.service';
 import { DeliveriesController } from './deliveries/deliveries.controller';
@@ -33,14 +34,20 @@ import { MoneyService } from './money/money.service';
 import { MoneyController } from './money/money.controller';
 import { BranchService } from './branch/branch.service';
 import { BranchController } from './branch/branch.controller';
+import { StockService } from './stock/stock.service';
+import { StockController } from './stock/stock.controller';
 import { DashboardController } from './dashboard/dashboard.controller';
 import { NotifyService } from './notify/notify.service';
 import { LoyaltyService } from './loyalty/loyalty.service';
 import { StoreService } from './store/store.service';
+import { PhotosService } from './photos/photos.service';
 import { CustAppService } from './custapp/custapp.service';
 import { CustAppController, CustAppAdminController } from './custapp/custapp.controller';
 import { ReportsService } from './reports/reports.service';
 import { ReportsController } from './reports/reports.controller';
+import { ManagementService } from './reports/management.service';
+import { ManagementController } from './reports/management.controller';
+import { SetupListsController } from './setup/setup-lists.controller';
 
 @Controller()
 class HealthController {
@@ -51,9 +58,9 @@ class HealthController {
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
-  controllers: [HealthController, AuthController, UsersController, SetupController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, DashboardController, CustAppController, CustAppAdminController, ReportsController],
+  controllers: [HealthController, AuthController, UsersController, SetupController, SetupListsController, ManagementController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, StockController, DashboardController, CustAppController, CustAppAdminController, ReportsController],
   providers: [
-    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, NotifyService, LoyaltyService, StoreService, CustAppService, ReportsService,
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, StatementsService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, StockService, NotifyService, LoyaltyService, StoreService, PhotosService, CustAppService, ReportsService, ManagementService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: DbErrorsFilter },
   ],

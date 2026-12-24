@@ -22,12 +22,15 @@ async function main() {
     { id: 'OPEN', name: 'Open water (per litre)', kind: 'OPEN_WATER' as const, litres: 1, revenueAccountCode: 'rev:open', sortOrder: 3 },
     { id: 'OFF', name: 'Off-day delivery charge (per bottle)', kind: 'SERVICE' as const, revenueAccountCode: 'rev:offday', sortOrder: 4 },
     { id: 'DEP', name: '19L bottle deposit (refundable, per bottle)', kind: 'DEPOSIT' as const, sortOrder: 5 },
+    { id: 'B19', name: '19L bottle', kind: 'GOODS' as const, revenueAccountCode: 'rev:goods', trackStock: true, countAtClose: true, sortOrder: 6 },
+    { id: 'B13', name: '13L bottle', kind: 'GOODS' as const, revenueAccountCode: 'rev:goods', trackStock: true, countAtClose: true, sortOrder: 7 },
+    { id: 'CAP', name: 'Bottle cap', kind: 'GOODS' as const, revenueAccountCode: 'rev:goods', sortOrder: 8 },
   ];
   for (const p of products) await prisma.product.upsert({ where: { id: p.id }, update: {}, create: p });
 
   for (const a of [{ id: 'A', name: 'Model Colony North', days: [1, 4] }, { id: 'B', name: 'Model Colony South', days: [2, 5] }]) {
     await prisma.serviceArea.upsert({ where: { id: a.id }, update: {}, create: { id: a.id, name: a.name, branchId: 'MC', deliveryDays: a.days } });
-    for (const [productId, price] of Object.entries({ R19: 150, R13: 110, OPEN: 6, OFF: 50, DEP: 1000 })) {
+    for (const [productId, price] of Object.entries({ R19: 150, R13: 110, OPEN: 6, OFF: 50, DEP: 1000, B19: 1200, B13: 900, CAP: 10 })) {
       await prisma.areaPrice.upsert({ where: { areaId_productId_effectiveFrom: { areaId: a.id, productId, effectiveFrom: d(today) } }, update: {}, create: { areaId: a.id, productId, price, effectiveFrom: d(today) } });
     }
   }

@@ -49,6 +49,10 @@ async function main() {
   }
   await history(owner, ids, cust);
 
+  // a second customer who can sign in to the customer app (added after the history so the report data stays the same)
+  const sara = await call(owner, '/customers', { name: 'Sara Ahmed', phone: '03219876543', areaId: 'A', address: 'House 22, Model Colony' });
+  await prisma.bottleMove.create({ data: { customerId: sara.id, postingDate: new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date()) + 'T00:00:00Z'), kind: 'opening', qty: 1, note: '1 × 19L with the customer when the account opened' } });
+
   // two app sign-ups waiting for approval
   await call(null, '/auth/customer/signup', { name: 'Hina Raza', phone: '03011112233', address: 'Street 4, Gulberg' });
   await call(null, '/auth/customer/signup', { name: 'Omar Farooq', phone: '03022223344', address: 'Block C, Model Colony' });
@@ -74,8 +78,8 @@ async function main() {
   const inTwoWeeks = new Date(Date.parse(pk + 'T00:00:00Z') + 14 * 864e5).toISOString().slice(0, 10);
   await call(owner, '/banners', { title: 'Free 19L on your 10th bottle', message: 'Collect points on every bottle and swap them in the Store.', type: 'offer', button: 'store', startDate: pk, endDate: inTwoWeeks, sortOrder: 1 });
   await call(owner, '/banners', { title: 'New prices from 1 January', message: '19L delivery becomes PKR 160. Your current price stays until then.', type: 'price', button: 'prices', startDate: pk, endDate: inTwoWeeks, sortOrder: 2 });
-  await prisma.customer.updateMany({ where: { phone: '03214567890' }, data: { passwordHash: hash, mustSetPassword: false } });
-  console.log('Customer app: Fatima Malik 03214567890, password ' + PW);
+  await prisma.customer.updateMany({ where: { phone: { in: ['03214567890', '03219876543'] } }, data: { passwordHash: hash, mustSetPassword: false } });
+  console.log('Customer app: Fatima Malik 03214567890 and Sara Ahmed 03219876543, password ' + PW);
   console.log('Demo ready. Staff sign in with password "' + PW + '":');
   for (const s of staff) console.log(`  ${s.role.padEnd(10)} ${s.name.padEnd(8)} ${s.phone}`);
 }

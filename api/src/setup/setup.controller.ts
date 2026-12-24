@@ -43,6 +43,9 @@ class PriceSetDto {
   @IsObject() prices: Record<string, number>;
 }
 
+/** Where a new product's sales are counted unless told otherwise. */
+const INCOME: Partial<Record<ProductKind, string>> = { BOTTLE: 'rev:bottles', OPEN_WATER: 'rev:open', GOODS: 'rev:goods', SERVICE: 'rev:other' };
+
 /** Branches, service areas, products and prices. The owner changes them; the admin reads (no Master branch). */
 @ApiTags('setup') @ApiBearerAuth()
 @Controller('setup')
@@ -111,6 +114,8 @@ export class SetupController {
   @Post('products') @Roles('OWNER')
   async addProduct(@CurrentActor() a: Actor, @Body() d: ProductDto) {
     if (!d.id || !d.name || !d.kind) throw new BadRequestException('Enter the product code, name and kind.');
+    if (await this.prisma.product.findUnique({ where: { id: d.id } })) throw new BadRequestException(`There is already a product with the code ${d.id}.`);
+    d.revenueAccountCode ??= INCOME[d.kind] ?? null;
     if (d.revenueAccountCode) await this.accounts.byCode(d.revenueAccountCode);
     const p = await this.prisma.product.create({ data: { id: d.id, name: d.name, kind: d.kind, litres: d.litres ?? null, revenueAccountCode: d.revenueAccountCode ?? null, trackStock: d.trackStock ?? false, countAtClose: d.countAtClose ?? false, sortOrder: d.sortOrder ?? 0 } });
     await this.audit.log(a, 'Product added', `${p.id} · ${p.name}`);

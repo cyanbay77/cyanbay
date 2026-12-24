@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
@@ -8,8 +8,14 @@ import { NotifyService } from '../notify/notify.service';
 const EXPIRY_MONTHS = 12;
 const addMonths = (iso: string, m: number) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10); };
 
+type Entry = { date: Date; kind: string; pts: number; note: string | null; expiresOn: Date | null };
+export interface LoyaltyInput { effectiveFrom: string; per19: number; points?: Record<string, number>; signupPts?: number; signupAfter?: number }
+/** Kinds of product that can earn points. */
+const EARNING = ['BOTTLE', 'OPEN_WATER', 'GOODS'];
+
 /**
- * Loyalty points: earned per 19L bottle delivered or refilled (owner sets the rate with an effective date), spent only in the store.
+ * Loyalty points: earned per 19L bottle and per unit of any other product the owner gives points to (each rule has an effective date),
+ * plus a one-time bonus once a new customer has had a number of 19L bottles. Spent only in the store.
  * Each batch expires 12 months after it was earned; spending uses the oldest batch first.
  */
 @Injectable()
@@ -35,35 +41,79 @@ export class LoyaltyService implements OnModuleInit, OnModuleDestroy {
     return { sent };
   }
 
-  async rateOn(date: string, db: Db = this.prisma) {
-    const r = await db.loyaltyRule.findFirst({ where: { effectiveFrom: { lte: toDbDate(date) } }, orderBy: { effectiveFrom: 'desc' } });
-    return r?.per19 ?? 0;
-  }
+  private ruleOn(date: string, db: Db = this.prisma) { return db.loyaltyRule.findFirst({ where: { effectiveFrom: { lte: toDbDate(date) } }, orderBy: { effectiveFrom: 'desc' } }); }
 
-  async setRate(actor: Actor, effectiveFrom: string, per19: number) {
-    if (!isIsoDate(effectiveFrom) || effectiveFrom < todayPk()) throw new BadRequestException('The new rate can take effect from today onwards.');
-    if (!Number.isInteger(per19) || per19 < 0) throw new BadRequestException('Enter whole points, 0 or more.');
-    await this.prisma.loyaltyRule.upsert({ where: { effectiveFrom: toDbDate(effectiveFrom) }, update: { per19, setById: actor.id }, create: { effectiveFrom: toDbDate(effectiveFrom), per19, setById: actor.id } });
-    await this.audit.log(actor, 'Loyalty rate set', `${per19} points per 19L from ${effectiveFrom}`);
+  /** Adds a rule, or replaces the one with the same start date. Points already earned are not worked out again. */
+  async setRule(actor: Actor, d: LoyaltyInput) {
+    if (!isIsoDate(d.effectiveFrom) || d.effectiveFrom < todayPk()) throw new BadRequestException('The new points can take effect from today onwards.');
+    const signupPts = d.signupPts ?? 0, signupAfter = d.signupAfter ?? 0;
+    if ([d.per19, signupPts, signupAfter, ...Object.values(d.points ?? {})].some((v) => !Number.isInteger(v) || v < 0)) throw new BadRequestException('Enter whole points, 0 or more.');
+    if (signupPts > 0 && !signupAfter) throw new BadRequestException('Enter after how many 19L bottles the sign-up bonus is given.');
+    const products = await this.prisma.product.findMany({ where: { kind: { in: EARNING as any } } });
+    const unknown = Object.keys(d.points ?? {}).find((id) => !products.some((p) => p.id === id));
+    if (unknown) throw new BadRequestException('Points cannot be given for ' + unknown + '.');
+    const points = Object.fromEntries(Object.entries(d.points ?? {}).filter(([id, v]) => id !== 'R19' && v > 0));
+    const data = { per19: d.per19, points, signupPts, signupAfter, setById: actor.id };
+    await this.prisma.$transaction(async (db) => {
+      await db.loyaltyRule.upsert({ where: { effectiveFrom: toDbDate(d.effectiveFrom) }, update: data, create: { effectiveFrom: toDbDate(d.effectiveFrom), ...data } });
+      await this.audit.log(actor, 'Loyalty points set', `From ${d.effectiveFrom} · ${d.per19} per 19L${Object.entries(points).map(([k, v]) => ` · ${v} per ${k}`).join('')}${signupPts ? ` · sign-up ${signupPts} after ${signupAfter} bottles` : ''}`, null, data, db);
+    });
     return this.rules();
   }
 
+  /** Every rule, newest first. Only a rule that has not started yet can be removed. */
   async rules() {
-    return (await this.prisma.loyaltyRule.findMany({ orderBy: { effectiveFrom: 'desc' } })).map((r) => ({ effectiveFrom: fromDbDate(r.effectiveFrom), per19: r.per19 }));
+    const [rows, users] = await Promise.all([this.prisma.loyaltyRule.findMany({ orderBy: { effectiveFrom: 'desc' } }), this.prisma.user.findMany({ select: { id: true, name: true } })]);
+    const today = todayPk(), current = rows.find((r) => fromDbDate(r.effectiveFrom)! <= today)?.id;
+    return rows.map((r) => ({ id: r.id, effectiveFrom: fromDbDate(r.effectiveFrom)!, per19: r.per19, points: { R19: r.per19, ...(r.points as Record<string, number>) }, signupPts: r.signupPts, signupAfter: r.signupAfter,
+      by: users.find((u) => u.id === r.setById)?.name ?? null, setAt: r.createdAt, state: r.id === current ? 'current' : fromDbDate(r.effectiveFrom)! > today ? 'upcoming' : 'past' }));
   }
 
-  /** Points for 19L bottles delivered or refilled (called inside the posting's transaction). */
-  async earn(db: Db, customerId: string, bottles19: number, date: string, txId: string) {
-    const per = await this.rateOn(date, db);
-    const pts = per * bottles19;
-    if (pts <= 0) return 0;
-    await db.pointsEntry.create({ data: { customerId, kind: 'earn', pts, date: toDbDate(date), expiresOn: toDbDate(addMonths(date, EXPIRY_MONTHS)), txId, note: `${bottles19} × 19L` } });
+  async removeRule(actor: Actor, id: string) {
+    const r = await this.prisma.loyaltyRule.findUnique({ where: { id } });
+    if (!r) throw new NotFoundException('Rule not found.');
+    if (fromDbDate(r.effectiveFrom)! <= todayPk()) throw new BadRequestException('These points have already started, so they stay in the history. Add new points from today instead.');
+    await this.prisma.$transaction(async (db) => { await db.loyaltyRule.delete({ where: { id } }); await this.audit.log(actor, 'Loyalty points removed', 'From ' + fromDbDate(r.effectiveFrom), null, { per19: r.per19, points: r.points }, db); });
+    return this.rules();
+  }
+
+  /** Points for what was delivered or bought (called inside the posting's transaction). */
+  async earn(db: Db, customerId: string, items: { productId: string; qty: number }[], date: string, txId: string) {
+    const rule = await this.ruleOn(date, db);
+    if (!rule) return 0;
+    const per: Record<string, number> = { ...(rule.points as Record<string, number>), R19: rule.per19 };
+    const got = items.filter((i) => i.qty > 0 && per[i.productId] > 0), pts = got.reduce((s, i) => s + i.qty * per[i.productId], 0);
+    const add = (kind: string, n: number, note: string) => db.pointsEntry.create({ data: { customerId, kind, pts: n, date: toDbDate(date), expiresOn: toDbDate(addMonths(date, EXPIRY_MONTHS)), txId, note } });
+    if (pts > 0) await add('earn', pts, got.map((i) => (i.productId === 'R19' ? `${i.qty} × 19L` : i.productId === 'R13' ? `${i.qty} × 13L` : i.productId === 'OPEN' ? `${i.qty} L open water` : `${i.qty} × ${i.productId}`)).join(', '));
+    const bottles = items.filter((i) => i.productId === 'R19').reduce((s, i) => s + i.qty, 0);
+    if (bottles && rule.signupPts > 0 && (await this.reachedBonus(db, customerId, bottles, rule.signupAfter, txId))) { await add('signup', rule.signupPts, `Sign-up bonus · ${rule.signupAfter} × 19L reached`); return pts + rule.signupPts; }
     return pts;
+  }
+
+  /** The bonus is given once, to customers who joined after the first rule with a bonus started. */
+  private async reachedBonus(db: Db, customerId: string, bottles: number, after: number, txId: string) {
+    if (await db.pointsEntry.findFirst({ where: { customerId, kind: 'signup' } })) return false;
+    const [c, first] = await Promise.all([db.customer.findUniqueOrThrow({ where: { id: customerId } }), db.loyaltyRule.findFirst({ where: { signupPts: { gt: 0 } }, orderBy: { effectiveFrom: 'asc' } })]);
+    if (!first || c.joinedOn < first.effectiveFrom) return false;
+    const before = await db.transaction.findMany({ where: { customerId, status: 'POSTED', type: { in: ['sale', 'counterSale', 'noqrAllocation'] }, id: { not: txId } }, select: { data: true } });
+    const had = before.flatMap((t) => ((t.data as any)?.items ?? []) as { productId: string; qty: number }[]).filter((i) => i.productId === 'R19').reduce((s, i) => s + i.qty, 0);
+    return had + bottles >= after;
+  }
+
+  /** Points available now for many customers at once. */
+  async availableAll(customerIds: string[], asOf = todayPk()) {
+    const rows = await this.prisma.pointsEntry.findMany({ where: { customerId: { in: customerIds } }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] });
+    const by = new Map<string, Entry[]>();
+    for (const r of rows) (by.get(r.customerId) ?? by.set(r.customerId, []).get(r.customerId)!).push(r);
+    return new Map([...by].map(([id, r]) => [id, this.walkEntries(r, asOf).available]));
   }
 
   /** Walks the entries: batches, oldest spent first, expired at their date. */
   async walk(customerId: string, asOf = todayPk(), db: Db = this.prisma) {
-    const rows = await db.pointsEntry.findMany({ where: { customerId }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] });
+    return this.walkEntries(await db.pointsEntry.findMany({ where: { customerId }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }), asOf);
+  }
+
+  private walkEntries(rows: Entry[], asOf: string) {
     const batches: { left: number; exp: string }[] = [];
     const lines: { date: string; kind: string; pts: number; note: string | null; balance: number }[] = [];
     let bal = 0;

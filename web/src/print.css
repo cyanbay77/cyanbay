@@ -1,0 +1,9 @@
+/* Printing a report: only the page itself, without the menu, buttons and tabs. */
+@media print {
+  .mantine-AppShell-header, .mantine-AppShell-navbar, .mantine-Tabs-list, .no-print { display: none !important; }
+  .mantine-AppShell-main { padding: 0 !important; }
+  .mantine-ScrollArea-viewport { overflow: visible !important; }
+  .keep-together { break-after: avoid; }
+  tr { break-inside: avoid; }
+  a { color: inherit !important; text-decoration: none !important; }
+}

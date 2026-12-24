@@ -13,6 +13,8 @@ FROM node:22-slim
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
+# uploaded photos: mount a volume here, or they are lost with the container
+ENV UPLOAD_DIR=/app/uploads
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma

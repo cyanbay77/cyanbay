@@ -23,10 +23,19 @@ export class StoreService {
 
   items(all = false) { return this.prisma.storeItem.findMany({ where: all ? {} : { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }); }
 
-  async saveItem(actor: Actor, id: string | null, d: { name?: string; description?: string; photoUrl?: string; pay?: string; cashPrice?: number; points?: number; active?: boolean; sortOrder?: number }) {
+  async saveItem(actor: Actor, id: string | null, d: { name?: string; description?: string; pay?: string; cashPrice?: number; points?: number; active?: boolean; sortOrder?: number }) {
     if (d.pay && !['both', 'cash', 'points'].includes(d.pay)) throw new BadRequestException('Pick how it can be paid.');
     const it = id ? await this.prisma.storeItem.update({ where: { id }, data: d }) : await this.prisma.storeItem.create({ data: { name: d.name || 'New item', ...d } });
     await this.audit.log(actor, id ? 'Store item changed' : 'Store item added', it.name);
+    return it;
+  }
+
+  /** Only an item nobody has ordered can be deleted; the others are switched off so old orders keep it. */
+  async removeItem(actor: Actor, id: string) {
+    const it = await this.prisma.storeItem.findUnique({ where: { id }, include: { _count: { select: { orders: true } } } });
+    if (!it) throw new NotFoundException('Store item not found.');
+    if (it._count.orders) throw new BadRequestException(`${it.name} has ${it._count.orders} order${it._count.orders > 1 ? 's' : ''}, so it cannot be deleted. Switch it off instead.`);
+    await this.prisma.$transaction(async (db) => { await db.storeItem.delete({ where: { id } }); await this.audit.log(actor, 'Store item deleted', it.name, null, {}, db); });
     return it;
   }
 
