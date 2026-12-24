@@ -14,6 +14,8 @@ const REFRESH_DAYS = 30;
 const OTP_MINUTES = 5;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_MAX_PER_15MIN = 3;
+const TEMP_PASSWORD_DAYS = 7;
+const TEMP_PASSWORD_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'; // no 0/o, 1/l/i: it is read out or typed from a message
 export const HELPLINE = '03-111-128-128';
 export const REJECTED_MSG = `This sign-up was not approved. Please call Cyan Bay on ${HELPLINE}.`;
 
@@ -51,9 +53,41 @@ export class AuthService {
     const c = await this.prisma.customer.findUnique({ where: { phone } });
     if (!c) throw new UnauthorizedException('Wrong mobile number or password.');
     if (c.status === 'REJECTED') throw new ForbiddenException(REJECTED_MSG);
-    if (!c.passwordHash || c.mustSetPassword) throw new ForbiddenException({ statusCode: 403, error: 'SET_PASSWORD', message: 'First sign-in: ask for an SMS code to set your password.' });
+    if (!c.passwordHash || (c.mustSetPassword && !c.tempPasswordUntil)) throw new ForbiddenException({ statusCode: 403, error: 'SET_PASSWORD', message: 'First sign-in: ask for an SMS code to set your password.' });
     if (!(await argon2.verify(c.passwordHash, password || ''))) throw new UnauthorizedException('Wrong mobile number or password.');
+    if (c.mustSetPassword && c.tempPasswordUntil) {
+      this.checkTemporary(c.tempPasswordUntil);
+      // no session until the customer has a password only they know (see setFirstPassword)
+      throw new ForbiddenException({ statusCode: 403, error: 'CHANGE_PASSWORD', message: 'This is a temporary password. Update the Cyan Bay app, then sign in again to choose your own password.' });
+    }
     return { ...(await this.issue('customer', c.id, {})), customer: { id: c.id, number: c.number, name: c.name, status: c.status } };
+  }
+
+  private checkTemporary(until: Date) {
+    if (until < new Date()) throw new ForbiddenException({ statusCode: 403, error: 'TEMP_PASSWORD_EXPIRED', message: `This temporary password has expired. Call Cyan Bay on ${HELPLINE} for a new one.` });
+  }
+
+  /** A random password for the owner to give to a customer. Only the hash is stored, so it can be shown once. */
+  async temporaryPassword() {
+    const password = Array.from({ length: 8 }, () => TEMP_PASSWORD_CHARS[randomInt(TEMP_PASSWORD_CHARS.length)]).join('');
+    const until = new Date(Date.now() + TEMP_PASSWORD_DAYS * 864e5);
+    return { password, until, data: { passwordHash: await argon2.hash(password), mustSetPassword: true, tempPasswordUntil: until } };
+  }
+
+  /** The customer replaces the owner's temporary password with their own and is signed in. */
+  async setFirstPassword(phoneRaw: string, temporary: string, next: string) {
+    const phone = normalizePhone(phoneRaw);
+    const c = await this.prisma.customer.findUnique({ where: { phone } });
+    if (!c?.passwordHash || !c.mustSetPassword || !c.tempPasswordUntil || !(await argon2.verify(c.passwordHash, temporary || ''))) throw new UnauthorizedException('Wrong mobile number or password.');
+    if (c.status === 'REJECTED') throw new ForbiddenException(REJECTED_MSG);
+    this.checkTemporary(c.tempPasswordUntil);
+    this.checkPassword(next);
+    if (next === temporary) throw new BadRequestException('Choose a password different from the temporary one.');
+    // only if it is still the same temporary password (the owner may have just made a new one)
+    const { count } = await this.prisma.customer.updateMany({ where: { id: c.id, passwordHash: c.passwordHash }, data: { passwordHash: await argon2.hash(next), mustSetPassword: false, tempPasswordUntil: null } });
+    if (!count) throw new UnauthorizedException('Wrong mobile number or password.');
+    await this.audit.log({ kind: 'customer', id: c.id, name: c.name }, 'Password set by the customer', c.number + ' · ' + c.phone);
+    return this.customerLogin(phone, next);
   }
 
   /** Customer app sign-up: creates the customer as waiting for approval and sends an SMS code to set the password. */
@@ -111,21 +145,23 @@ export class AuthService {
       await this.audit.log({ kind: 'staff', id: u.id, name: u.name }, otp.purpose === 'reset' ? 'Password reset by SMS code' : 'Password set by SMS code', u.name + ' · ' + u.phone);
       return this.staffLogin(phone, newPassword);
     }
-    const c = await this.prisma.customer.update({ where: { phone }, data: { passwordHash: hash, mustSetPassword: false } });
+    const c = await this.prisma.customer.update({ where: { phone }, data: { passwordHash: hash, mustSetPassword: false, tempPasswordUntil: null } });
     await this.revokeAll('customer', c.id);
     await this.audit.log({ kind: 'customer', id: c.id, name: c.name }, otp.purpose === 'reset' ? 'Password reset by SMS code' : 'Password set by SMS code', c.number + ' · ' + c.phone);
     return this.customerLogin(phone, newPassword);
   }
 
+  /** Changes the password with the current one. Signs out every other device; this one goes on with the new tokens. */
   async changePassword(actor: Actor, current: string, next: string) {
     this.checkPassword(next);
     const rec: any = actor.kind === 'staff' ? await this.prisma.user.findUnique({ where: { id: actor.id } }) : await this.prisma.customer.findUnique({ where: { id: actor.id } });
     if (!rec?.passwordHash || !(await argon2.verify(rec.passwordHash, current || ''))) throw new BadRequestException('Your current password is not correct.');
     const hash = await argon2.hash(next);
     if (actor.kind === 'staff') await this.prisma.user.update({ where: { id: actor.id }, data: { passwordHash: hash } });
-    else await this.prisma.customer.update({ where: { id: actor.id }, data: { passwordHash: hash } });
+    else await this.prisma.customer.update({ where: { id: actor.id }, data: { passwordHash: hash, mustSetPassword: false, tempPasswordUntil: null } });
     await this.audit.log(actor, 'Password changed', actor.name);
-    return { ok: true };
+    await this.revokeAll(actor.kind, actor.id);
+    return { ok: true, ...(await this.issue(actor.kind, actor.id, actor.kind === 'staff' ? { role: actor.role } : {})) };
   }
 
   // ------------------------------------------------------------ tokens

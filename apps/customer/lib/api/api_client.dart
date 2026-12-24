@@ -6,8 +6,9 @@ import 'session.dart';
 class ApiError implements Exception {
   final String message;
   final int? status;
+  final String? code; // the API's error name, e.g. CHANGE_PASSWORD
   final bool offline;
-  ApiError(this.message, {this.status, this.offline = false});
+  ApiError(this.message, {this.status, this.code, this.offline = false});
   @override
   String toString() => message;
 }
@@ -24,7 +25,7 @@ class Api {
       },
       onError: (e, h) async {
         final req = e.requestOptions;
-        final isAuthCall = req.path.startsWith('/auth/');
+        final isAuthCall = req.path.startsWith('/auth/') && req.path != '/auth/password'; // changing the password needs a sign-in
         if (e.response?.statusCode == 401 && !isAuthCall && req.extra['retried'] != true && Session.refreshToken != null) {
           try {
             final r = await Dio(BaseOptions(baseUrl: apiUrl)).post('/auth/refresh', data: {'refreshToken': Session.refreshToken});
@@ -54,7 +55,7 @@ class Api {
       final d = e.response!.data;
       var msg = 'Something went wrong.';
       if (d is Map && d['message'] != null) msg = d['message'] is List ? (d['message'] as List).join('\n') : d['message'].toString();
-      throw ApiError(msg, status: e.response!.statusCode);
+      throw ApiError(msg, status: e.response!.statusCode, code: d is Map ? d['error']?.toString() : null);
     }
   }
 }

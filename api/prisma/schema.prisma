@@ -187,6 +187,7 @@ model Customer {
   openingBottles  Int            @default(0) @map("opening_bottles") // 19L bottles already with the customer when set up
   passwordHash    String?        @map("password_hash")
   mustSetPassword Boolean        @default(true) @map("must_set_password")
+  tempPasswordUntil DateTime?    @map("temp_password_until") @db.Timestamptz(3) // set while passwordHash is a temporary password from the owner
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 

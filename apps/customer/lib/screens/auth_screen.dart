@@ -6,9 +6,10 @@ import '../push.dart';
 import '../widgets/back_circle.dart';
 import 'shell.dart';
 
-enum _Mode { welcome, signIn, signUp, code }
+enum _Mode { welcome, signIn, signUp, code, ownPassword }
 
 /// Welcome, sign in, create an account. New accounts and forgotten passwords use an SMS code, then a password.
+/// A customer added by the owner signs in with a temporary password, then chooses their own.
 /// Layout follows Figma "Login & Registration — Redesign v2": a teal hero with the logo, and a white sheet below.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -18,7 +19,7 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthScreenState extends State<AuthScreen> {
   _Mode mode = _Mode.welcome;
-  final phone = TextEditingController(), password = TextEditingController(), name = TextEditingController(), address = TextEditingController(), code = TextEditingController(), newPw = TextEditingController();
+  final phone = TextEditingController(), password = TextEditingController(), name = TextEditingController(), address = TextEditingController(), code = TextEditingController(), newPw = TextEditingController(), repeatPw = TextEditingController();
   bool busy = false;
   String? error, info;
 
@@ -36,7 +37,11 @@ class _AuthScreenState extends State<AuthScreen> {
 
   void signIn() => _run(() async {
         try { await _done(await Api.i.post('/auth/customer/login', {'phone': phone.text, 'password': password.text})); }
-        on ApiError catch (e) { if (e.message.contains('SMS code')) { setState(() { mode = _Mode.code; info = null; }); await sendCode(); return; } rethrow; }
+        on ApiError catch (e) {
+          if (e.code == 'CHANGE_PASSWORD') { newPw.clear(); repeatPw.clear(); setState(() { mode = _Mode.ownPassword; info = null; }); return; }
+          if (e.message.contains('SMS code')) { setState(() { mode = _Mode.code; info = null; }); await sendCode(); return; }
+          rethrow;
+        }
       });
 
   void signUp() => _run(() async {
@@ -50,6 +55,11 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void verify() => _run(() async => _done(await Api.i.post('/auth/otp/verify', {'audience': 'customer', 'phone': phone.text, 'code': code.text, 'newPassword': newPw.text})));
+
+  void setOwnPassword() => _run(() async {
+        if (newPw.text != repeatPw.text) throw ApiError('The two passwords are not the same.');
+        await _done(await Api.i.post('/auth/customer/first-password', {'phone': phone.text, 'temporaryPassword': password.text, 'newPassword': newPw.text}));
+      });
 
   void _goTo(_Mode m) => setState(() { mode = m; error = null; info = null; });
 
@@ -118,6 +128,17 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           Center(child: _Link('Send the code again', busy ? null : () => _run(sendCode))),
         ];
+      case _Mode.ownPassword:
+        sheet = [
+          const _Heading('Choose your password', 'You signed in with a temporary password. Choose one only you know.'),
+          const SizedBox(height: 28),
+          _Field(label: 'New password', hint: 'At least 6 characters', controller: newPw, obscure: true),
+          const SizedBox(height: 14),
+          _Field(label: 'New password again', hint: 'Type it once more', controller: repeatPw, obscure: true, onSubmitted: setOwnPassword),
+          ..._messages(),
+          const SizedBox(height: 28),
+          _PrimaryButton('Save and continue', busy ? null : setOwnPassword, busy: busy),
+        ];
     }
 
     return PopScope(
@@ -182,7 +203,7 @@ class _HeroLayout {
     return switch (m) {
       _Mode.welcome => at(500, 172, 110, true),
       _Mode.signUp => at(196, 80, 44, false),
-      _ => at(300, 116, 56, false), // sign in and SMS code
+      _ => at(300, 116, 56, false), // sign in, SMS code and own password
     };
   }
 }

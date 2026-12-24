@@ -1,6 +1,6 @@
 # Cyan Bay customer app (Flutter, Android)
 
-What it does: sign up (goes to the admin for approval), sign in, first sign-in and forgotten password by SMS code.
+What it does: sign up (goes to the admin for approval), sign in, first sign-in and forgotten password by SMS code, or with a temporary password from the owner (the app then asks for the customer's own password).
 
 - **Home:** banners (swipe, auto-move every 5 s), one **Total to pay** with the credit limit in small brackets, the
   breakdown (water bill, deposit; tap to open the statement), next delivery, My QR, order an off-day delivery,

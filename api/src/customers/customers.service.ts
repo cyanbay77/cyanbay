@@ -5,6 +5,7 @@ import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
 import { fromDbDate, todayPk, toDbDate } from '../common/dates';
 import { normalizePhone } from '../common/phone';
+import { AuthService } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
 import { AccountsService } from '../ledger/accounts.service';
 import { LedgerService } from '../ledger/ledger.service';
@@ -14,7 +15,10 @@ export interface ApproveInput { openingBottles?: number; areaId: string; prices?
 
 @Injectable()
 export class CustomersService {
-  constructor(private prisma: PrismaService, private audit: AuditService, private accounts: AccountsService, private pricing: PricingService, private ledger: LedgerService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private accounts: AccountsService, private pricing: PricingService, private ledger: LedgerService, private auth: AuthService) {}
+
+  /** The password hash never leaves the server. */
+  private safe<T extends { passwordHash: string | null }>(c: T): Omit<T, 'passwordHash'> { const { passwordHash, ...rest } = c; return rest; }
 
   label(c: { name: string; number: string; phone: string }) { return `${c.number} · ${c.name} · ${c.phone}`; }
 
@@ -50,6 +54,7 @@ export class CustomersService {
       joinedOn: fromDbDate(c.joinedOn), approvedOn: fromDbDate(c.approvedOn), addedVia: c.addedVia,
       prices, waterBalance: await this.ledger.balance('ar:' + c.id),
       salesPerson: actor.kind === 'staff' && c.salesPerson ? { id: c.salesPerson.id, name: c.salesPerson.name } : undefined,
+      signIn: actor.kind === 'staff' ? { state: !c.mustSetPassword && c.passwordHash ? 'set' : c.tempPasswordUntil ? 'temporary' : 'none', temporaryUntil: c.mustSetPassword ? c.tempPasswordUntil : null } : undefined,
       statusLog: actor.kind === 'staff' ? c.statusLog.map((s) => ({ from: s.fromStatus, to: s.toStatus, by: s.byName, reason: s.reason, at: s.at })) : undefined,
     };
   }
@@ -58,10 +63,10 @@ export class CustomersService {
     const u = await db.customer.update({ where: { id: c.id }, data: { status: to, ...extra } });
     await db.customerStatusLog.create({ data: { customerId: c.id, fromStatus: c.status, toStatus: to, byId: actor.id, byName: actor.name, reason } });
     await this.audit.log(actor, action, this.label(c), reason, {}, db);
-    return u;
+    return this.safe(u);
   }
 
-  /** Staff adds a customer. The owner's go live at once with the area's prices; others wait for the owner. */
+  /** Staff adds a customer. The owner's go live at once with the area's prices and a temporary password; others wait for the owner. */
   async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean; salesPersonId?: string }) {
     const phone = normalizePhone(d.phone);
     if (await this.prisma.customer.findUnique({ where: { phone } })) throw new ConflictException('This mobile number is already registered.');
@@ -69,14 +74,28 @@ export class CustomersService {
     if (!area) throw new BadRequestException('Pick the service area.');
     await this.checkSalesPerson(d.salesPersonId);
     const owner = actor.role === 'OWNER';
+    const temp = owner ? await this.auth.temporaryPassword() : null;
     return this.prisma.$transaction(async (db) => {
-      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, salesPersonId: d.salesPersonId ?? null, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null } });
+      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, salesPersonId: d.salesPersonId ?? null, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null, ...temp?.data } });
       await db.customerStatusLog.create({ data: { customerId: c.id, toStatus: c.status, byId: actor.id, byName: actor.name, reason: owner ? 'Added by the owner' : 'Added, waiting for owner approval' } });
       await this.accounts.ensureCustomerAccount(c, db);
       if (owner) await this.copyAreaPrices(db, actor, c.id, area.id, todayPk(), {});
       await this.audit.log(actor, owner ? 'Customer added' : 'Customer added (waiting for approval)', this.label(c), null, {}, db);
-      return c;
+      if (temp) await this.audit.log(actor, 'Temporary password created', this.label(c), null, {}, db);
+      return { ...this.safe(c), temporaryPassword: temp?.password, temporaryUntil: temp?.until };
     });
+  }
+
+  /** The owner gives the customer a new temporary password (first sign-in or forgotten password, no SMS). The old one stops working. */
+  async temporaryPassword(actor: Actor, id: string) {
+    const c = await this.prisma.customer.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException('Customer not found.');
+    if (c.status === 'REJECTED') throw new BadRequestException('A rejected customer cannot sign in.');
+    const temp = await this.auth.temporaryPassword();
+    await this.prisma.customer.update({ where: { id }, data: temp.data });
+    await this.auth.revokeAll('customer', id);
+    await this.audit.log(actor, 'Temporary password created', this.label(c));
+    return { temporaryPassword: temp.password, temporaryUntil: temp.until };
   }
 
   private async checkSalesPerson(id?: string | null) { if (id && !(await this.prisma.salesPerson.findUnique({ where: { id } }))) throw new BadRequestException('Pick the sales person from the list.'); }

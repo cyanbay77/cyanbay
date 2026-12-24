@@ -10,6 +10,7 @@ class SignupDto { @IsString() @MinLength(2) name: string; @IsString() phone: str
 class OtpRequestDto { @IsIn(['staff', 'customer']) audience: 'staff' | 'customer'; @IsString() phone: string; @IsIn(['first-login', 'reset']) purpose: 'first-login' | 'reset'; }
 class OtpVerifyDto { @IsIn(['staff', 'customer']) audience: 'staff' | 'customer'; @IsString() phone: string; @IsString() code: string; @IsString() newPassword: string; }
 class RefreshDto { @IsString() refreshToken: string; }
+class FirstPwDto { @IsString() phone: string; @IsString() temporaryPassword: string; @IsString() newPassword: string; }
 class ChangePwDto { @IsString() currentPassword: string; @IsString() newPassword: string; }
 
 @ApiTags('auth')
@@ -19,6 +20,8 @@ export class AuthController {
 
   @Public() @Post('staff/login') @HttpCode(200) staffLogin(@Body() d: LoginDto) { return this.auth.staffLogin(d.phone, d.password); }
   @Public() @Post('customer/login') @HttpCode(200) customerLogin(@Body() d: LoginDto) { return this.auth.customerLogin(d.phone, d.password); }
+  /** Replaces the temporary password from the owner, then signs in. */
+  @Public() @Post('customer/first-password') @HttpCode(200) firstPassword(@Body() d: FirstPwDto) { return this.auth.setFirstPassword(d.phone, d.temporaryPassword, d.newPassword); }
   @Public() @Post('customer/signup') signup(@Body() d: SignupDto) { return this.auth.customerSignup(d); }
   @Public() @Post('otp/request') @HttpCode(200) otpRequest(@Body() d: OtpRequestDto) { return this.auth.requestOtp(d.audience, d.phone, d.purpose); }
   @Public() @Post('otp/verify') @HttpCode(200) otpVerify(@Body() d: OtpVerifyDto) { return this.auth.verifyOtp(d.audience, d.phone, d.code, d.newPassword); }
