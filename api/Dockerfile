@@ -4,6 +4,8 @@ WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 COPY package*.json prisma.config.ts ./
 COPY prisma ./prisma
+# Build-time placeholder only. Render injects the real Neon URL when the container starts.
+ENV DATABASE_URL="postgresql://cyanbay:cyanbay@127.0.0.1:5432/cyanbay"
 RUN npm ci
 COPY tsconfig.json nest-cli.json ./
 COPY src ./src
@@ -21,4 +23,4 @@ COPY --from=build /app/prisma ./prisma
 COPY package.json prisma.config.ts ./
 EXPOSE 3000
 # apply database migrations, then start
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/main.js"]

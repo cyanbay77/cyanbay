@@ -36,7 +36,7 @@ class HomeScreen extends ConsumerWidget {
               onRefresh: () async => refreshAll(ref),
               child: home.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => ListView(padding: const EdgeInsets.all(24), children: [Text('$e')]),
+                error: (e, _) => ListView(padding: const EdgeInsets.all(24), children: [LoadError(e, busy: home.isLoading, onRetry: () => refreshAll(ref))]),
                 data: (h) => _body(context, ref, h),
               ),
             ),

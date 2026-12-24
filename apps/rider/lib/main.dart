@@ -20,9 +20,13 @@ class RiderApp extends StatefulWidget {
 }
 
 class _RiderAppState extends State<RiderApp> with WidgetsBindingObserver {
+  final _nav = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
+    Session.onEnded = () => _nav.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen(notice: 'Your session has ended. Please sign in again. Entries not sent yet are kept on this phone.')), (_) => false);
     WidgetsBinding.instance.addObserver(this);
     Outbox.i.flush();
   }
@@ -42,6 +46,7 @@ class _RiderAppState extends State<RiderApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Cyan Bay Rider',
+      navigatorKey: _nav,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(CB.teal), primary: const Color(CB.teal)),

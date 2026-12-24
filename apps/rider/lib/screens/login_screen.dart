@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../api/session.dart';
 import '../config.dart';
+import '../data/outbox.dart';
 import '../widgets/common.dart';
 import 'home_screen.dart';
 
 /// Sign in with mobile number and password. First sign-in and forgotten password: SMS code, then a new password.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// Why the rider is here again (the session ended).
+  final String? notice;
+  const LoginScreen({super.key, this.notice});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -24,6 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     await Session.save(access: data['accessToken'], refresh: data['refreshToken'], name: user['name'], id: user['id']);
+    Outbox.i.flush(); // send what waited for this rider
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
   }
@@ -59,6 +63,7 @@ class _LoginScreenState extends State<LoginScreen> {
           const Text('Cyan Bay', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: Color(CB.teal))),
           const Text('Rider app', style: TextStyle(fontSize: 16, color: Color(CB.muted))),
           const SizedBox(height: 32),
+          if (widget.notice != null) Padding(padding: const EdgeInsets.only(bottom: 16), child: Text(widget.notice!, style: const TextStyle(color: Color(CB.amber), fontWeight: FontWeight.w600))),
           TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number', hintText: '03001234567'), textInputAction: TextInputAction.next),
           const SizedBox(height: 12),
           if (!codeMode) ...[

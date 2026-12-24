@@ -70,6 +70,10 @@ export class CustomersController {
   @Post(':id/review-again') @Roles('OWNER')
   reviewAgain(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.reviewAgain(a, id); }
 
+  /** A new temporary password to give to the customer. It is in this answer only and never shown again. */
+  @Post(':id/temporary-password') @Roles('OWNER')
+  temporaryPassword(@CurrentActor() a: Actor, @Param('id') id: string) { return this.customers.temporaryPassword(a, id); }
+
   @Post(':id/request-deactivation') @Roles('OWNER', 'ADMIN')
   requestDeactivation(@CurrentActor() a: Actor, @Param('id') id: string, @Body() d: ReasonDto) { return this.customers.requestDeactivation(a, id, d.reason); }
 

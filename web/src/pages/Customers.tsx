@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { amount, dateLabel, num, pkr } from '../format';
+import TemporaryPassword, { TempPassword } from '../components/TemporaryPassword';
 import { Card, Empty, Filter, Page, R, downloadCsv, fail, ok } from '../components/ui';
 
 export const STATUS: Record<string, [string, string]> = { PENDING: ['Waiting for approval', 'orange'], ACTIVE: ['Active', 'green'], DEACTIVATION_REQUESTED: ['Deactivation requested', 'red'], DEACTIVATED: ['Deactivated', 'gray'], REJECTED: ['Rejected', 'red'] };
@@ -74,6 +75,9 @@ export const salesOptions = (people: any[], current?: string | null) => people.f
 
 function AddCustomer({ areas, people, owner, onClose }: { areas: any[]; people: any[]; owner: boolean; onClose: () => void }) {
   const [f, setF] = useState({ name: '', phone: '', address: '', idn: '', salesPersonId: null as string | null, areaId: areas[0]?.id ?? '' });
+  const [temp, setTemp] = useState<TempPassword | null>(null);
+  const [saving, setSaving] = useState(false);
+  if (temp) return <TemporaryPassword t={temp} onClose={onClose} />;
   return (
     <Modal opened onClose={onClose} title="Add customer">
       <Stack>
@@ -83,7 +87,8 @@ function AddCustomer({ areas, people, owner, onClose }: { areas: any[]; people: 
         <TextInput label="IDN (optional)" value={f.idn} onChange={(e) => setF({ ...f, idn: e.currentTarget.value })} />
         <Select label="Sales person" placeholder="Not set" clearable value={f.salesPersonId} onChange={(v) => setF({ ...f, salesPersonId: v })} data={salesOptions(people)} />
         <Select label="Service area" value={f.areaId} onChange={(v) => setF({ ...f, areaId: v ?? '' })} data={areas.map((a) => ({ value: a.id, label: a.name }))} />
-        <Button onClick={async () => { try { const c = await post('/customers', { ...f, idn: f.idn || undefined, salesPersonId: f.salesPersonId ?? undefined }); ok(`${c.name} added as ${c.number}${owner ? '.' : '. Waiting for owner approval.'}`); onClose(); } catch (e) { fail(e); } }}>Save</Button>
+        {owner && <Text size="xs" c="dimmed">After saving you get a temporary password to give to the customer. No SMS is needed.</Text>}
+        <Button loading={saving} onClick={async () => { setSaving(true); try { const c = await post('/customers', { ...f, idn: f.idn || undefined, salesPersonId: f.salesPersonId ?? undefined }); ok(`${c.name} added as ${c.number}${owner ? '.' : '. Waiting for owner approval.'}`); if (c.temporaryPassword) setTemp(c); else onClose(); } catch (e) { fail(e); } setSaving(false); }}>Save</Button>
       </Stack>
     </Modal>
   );

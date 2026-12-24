@@ -65,6 +65,8 @@ class ProfileScreen extends ConsumerWidget {
     final acc = ref.watch(accountProvider);
     final home = ref.watch(homeProvider).valueOrNull;
     final bottles = ref.watch(bottlesProvider).valueOrNull;
+    // always on the page, also when the profile cannot be loaded
+    final signOutRow = _Action('Sign out', danger: true, onTap: () => signOut(context, ref));
     final name = (acc.valueOrNull?['name'] ?? (home?['customer'] as Map?)?['name'] ?? '') as String;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
@@ -76,8 +78,14 @@ class ProfileScreen extends ConsumerWidget {
             child: RefreshIndicator(
               onRefresh: () async => refreshAll(ref),
               child: acc.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [Text('$e')]),
+                loading: () => ListView(padding: const EdgeInsets.all(16), children: [
+                  const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+                  _Section('Help and settings', [signOutRow]),
+                ]),
+                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [
+                  Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: LoadError(e, busy: acc.isLoading, onRetry: () => refreshAll(ref))),
+                  _Section('Help and settings', [signOutRow]),
+                ]),
                 data: (a) {
                   final p = Map<String, dynamic>.from(a['prices'] ?? {});
                   final area = a['area'] as Map?;
@@ -118,8 +126,8 @@ class ProfileScreen extends ConsumerWidget {
                       _Action('My QR code', onTap: () => showQr(ref)),
                       _Action('I paid by JazzCash or bank', sub: 'Pay to Cyan Bay, then tell us here. Helpline $helpline', onTap: () => reportPayment(context)),
                       _Action('Report a problem', onTap: () => _complain(context)),
-                      _Action('Change password', sub: 'We send an SMS code to your registered number', onTap: () => _password(context, a['phone'])),
-                      _Action('Sign out', danger: true, onTap: () => signOut(context, ref)),
+                      _Action('Change password', sub: 'With your current password', onTap: () => _password(context)),
+                      signOutRow,
                     ]),
                   ]);
                 },
@@ -141,28 +149,30 @@ class ProfileScreen extends ConsumerWidget {
     try { await Api.i.post('/me/complaints', {'text': t.text}); if (context.mounted) toast(context, 'Thanks. The admin will contact you.'); } on ApiError catch (e) { if (context.mounted) toast(context, e.message); }
   }
 
-  Future<void> _password(BuildContext context, String phone) async {
-    try { await Api.i.post('/auth/otp/request', {'audience': 'customer', 'phone': phone, 'purpose': 'reset'}); } on ApiError catch (e) { if (context.mounted) toast(context, e.message); return; }
-    if (!context.mounted) return;
-    final code = TextEditingController(), pw = TextEditingController();
+  Future<void> _password(BuildContext context) async {
+    final current = TextEditingController(), pw = TextEditingController(), again = TextEditingController();
     String? err;
+    var busy = false;
     await showDialog(context: context, builder: (d) => StatefulBuilder(builder: (d, set) => AlertDialog(
       title: const Text('Change password'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('We sent a 6-digit code to $phone.', style: const TextStyle(fontSize: 13)),
-        TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'Code')),
-        TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'New password')),
-        if (err != null) Text(err!, style: const TextStyle(color: Color(CB.red))),
-      ]),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: current, obscureText: true, decoration: const InputDecoration(labelText: 'Current password')),
+        TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)')),
+        TextField(controller: again, obscureText: true, decoration: const InputDecoration(labelText: 'New password again')),
+        if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(err!, style: const TextStyle(color: Color(CB.red)))),
+      ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
-        FilledButton(onPressed: () async {
+        FilledButton(onPressed: busy ? null : () async {
+          if (pw.text != again.text) { set(() => err = 'The two passwords are not the same.'); return; }
+          set(() { busy = true; err = null; });
           try {
-            final r = await Api.i.post('/auth/otp/verify', {'audience': 'customer', 'phone': phone, 'code': code.text, 'newPassword': pw.text});
+            // other devices are signed out; this one goes on with the new tokens
+            final r = await Api.i.post('/auth/password', {'currentPassword': current.text, 'newPassword': pw.text});
             await Session.save(access: r['accessToken'], refresh: r['refreshToken']);
             if (d.mounted) Navigator.pop(d);
             if (context.mounted) toast(context, 'Password changed.');
-          } on ApiError catch (e) { set(() => err = e.message); }
+          } on ApiError catch (e) { if (d.mounted) set(() { busy = false; err = e.message; }); }
         }, child: const Text('Save')),
       ],
     )));

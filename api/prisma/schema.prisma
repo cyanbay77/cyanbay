@@ -187,6 +187,7 @@ model Customer {
   openingBottles  Int            @default(0) @map("opening_bottles") // 19L bottles already with the customer when set up
   passwordHash    String?        @map("password_hash")
   mustSetPassword Boolean        @default(true) @map("must_set_password")
+  tempPasswordUntil DateTime?    @map("temp_password_until") @db.Timestamptz(3) // set while passwordHash is a temporary password from the owner
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -407,7 +408,8 @@ model RefreshToken {
   subjectId   String    @map("subject_id") @db.Uuid
   tokenHash   String    @unique @map("token_hash")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
-  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(3) // first renewal; may be repeated for a short time after it
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3) // signed out: never works again
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([subjectType, subjectId])

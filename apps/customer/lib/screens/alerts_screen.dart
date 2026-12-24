@@ -7,6 +7,7 @@ import '../config.dart';
 import '../format.dart';
 import '../providers.dart';
 import '../widgets/app_header.dart';
+import '../widgets/common.dart';
 import 'profile_screen.dart';
 import 'home_screen.dart';
 
@@ -47,7 +48,7 @@ class AlertsScreen extends ConsumerWidget {
               },
               child: alerts.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [Text('$e')]),
+                error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [LoadError(e, busy: alerts.isLoading, onRetry: () => ref.invalidate(alertsProvider))]),
                 data: (list) {
                   if (list.any((a) => a['read'] != true)) Api.i.post('/me/alerts/read').catchError((_) => null);
                   final legend = [..._legend, for (final k in const ['store', 'points']) if (list.any((a) => a['kind'] == k)) k];

@@ -9,7 +9,7 @@ NestJS + Prisma 7 (PostgreSQL adapter) + PostgreSQL. See the main README for set
 | `prisma/schema.prisma` | Tables (users, branches, service areas, products, prices, customers, accounts, transactions, lines, day closes, audit log, SMS codes, refresh tokens, bottle moves, stock moves, visits, handovers, customer branch discounts, staff locations, off-day bookings, notifications, points, store, banners, payment notices, complaints) |
 | `prisma/migrations/` | SQL migrations, including the database rules (balanced entries, closed-day locks, append-only audit, balance view) |
 | `prisma/seed.ts` | Starting data and the first owner |
-| `src/auth` | Staff and customer sign-in, app sign-up, SMS codes, refresh tokens, password change |
+| `src/auth` | Staff and customer sign-in, app sign-up, SMS codes, temporary customer passwords from the owner, refresh tokens, password change |
 | `src/users` | Staff accounts (owner), rider sign-out codes |
 | `src/setup` | Branches, service areas, products, area and counter prices with effective dates |
 | `src/customers` | Customers: add, approve with own prices, reject, review again, deactivate, prices, statement; `/me` for the customer app |
