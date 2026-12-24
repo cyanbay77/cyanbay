@@ -353,7 +353,7 @@ class _AllLine {
   }
 }
 
-/// Water bill and deposit in one table: Details · Water · Deposit · Sum, oldest first, with the combined opening
+/// Water bill and deposit in one table: Details · Water · Deposit · Total, oldest first, with the combined opening
 /// balance at the top and closing at the bottom. The server builds the rows and balances (GET /me/statement/combined).
 class _All extends ConsumerWidget {
   final String? from;
@@ -390,7 +390,7 @@ class _All extends ConsumerWidget {
             final lines = [for (final r in List<Map>.from(s['rows'])) _AllLine.fromServer(r)];
             return _Card(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const _Head([('Water', 56), ('Deposit', 56), ('Sum', 60)], gap: 8),
+                const _Head([('Water', 56), ('Deposit', 56), ('Total', 60)], gap: 8),
                 _Band('Opening balance', _total((s['opening'] as Map)['total'] as num), top: true, strong: false),
                 for (final l in lines) _AllRow(l),
                 if (lines.isEmpty) const _Empty('Nothing in this period.'),
@@ -405,7 +405,7 @@ class _All extends ConsumerWidget {
         title: 'Full statement',
         periods: periods,
         table: table,
-        footnote: '− adds to what you owe, + reduces it. Sum is the water bill and deposit together for that line, and so are the balances.',
+        footnote: '− adds to what you owe, + reduces it. Total is the water bill and deposit together for that line, and so are the balances.',
       ),
     ]);
   }
@@ -415,7 +415,7 @@ class _AllRow extends StatelessWidget {
   final _AllLine l;
   const _AllRow(this.l);
 
-  /// One amount cell. The Sum cell is bold, and shows 0 (not —) for a line that nets to nothing, like a move.
+  /// One amount cell. The Total cell is bold, and shows 0 (not —) for a line that nets to nothing, like a move.
   static Widget _amt(num? owed, {double width = 56, bool sum = false}) {
     if (owed == null || (owed == 0 && !sum)) {
       return SizedBox(width: width, child: const Text('—', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(CB.muted))));
