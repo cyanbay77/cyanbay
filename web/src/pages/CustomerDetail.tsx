@@ -6,6 +6,7 @@ import { api, patch, post } from '../api';
 import { useAuth } from '../auth';
 import { dateLabel, depositText, pkr, signed, timeLabel, todayPk, waterText } from '../format';
 import { Card, Empty, Page, Stat, StatusBadge, confirmAction, downloadCsv, fail, ok } from '../components/ui';
+import TemporaryPassword, { TempPassword } from '../components/TemporaryPassword';
 import MoveBalance from '../components/MoveBalance';
 import { STATUS, salesOptions } from './Customers';
 
@@ -26,23 +27,30 @@ export default function CustomerDetail() {
   const [discounting, setDiscounting] = useState(false);
   const [limits, setLimits] = useState(false);
   const [details, setDetails] = useState(false);
+  const [temp, setTemp] = useState<TempPassword | null>(null);
   const refresh = () => ['customer', 'stmt', 'bottles', 'cprices', 'cdisc', 'cpoints'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
   if (!c.data) return null;
   const x = c.data, s = STATUS[x.status];
   const dep = bt.data;
   const act = (path: string, msg: string, body: object = {}) => post(`/customers/${id}/${path}`, body).then(() => { ok(msg); refresh(); }).catch(fail);
+  const signIn = x.signIn?.state;
+  const newPassword = () => confirmAction(signIn === 'none' ? 'Create a temporary password?' : 'Reset the password?', `${x.name} gets a temporary password from you and chooses their own at the next sign-in.${signIn === 'none' ? '' : ' The password used now stops working.'}`, signIn === 'none' ? 'Create password' : 'Reset password', async () => {
+    try { const t = await post(`/customers/${id}/temporary-password`); setTemp({ ...t, name: x.name, phone: x.phone }); refresh(); } catch (e) { fail(e); }
+  }, signIn !== 'none');
   return (
     <Page title={`${x.name} · ${x.number}`} actions={<Group>
       {(owner || me!.role === 'ADMIN') && <Button onClick={() => setMoving(true)}>Move balance</Button>}
       {owner && <Button variant="default" onClick={() => setDetails(true)}>Edit details</Button>}
       {owner && <Button variant="default" onClick={() => setPricing(true)}>Change prices</Button>}
       {owner && <Button variant="default" onClick={() => setLimits(true)}>Change limits</Button>}
+      {owner && x.status !== 'REJECTED' && <Button variant="default" onClick={newPassword}>{signIn === 'none' ? 'Create password' : 'Reset password'}</Button>}
       {x.status === 'ACTIVE' && me!.role === 'ADMIN' && <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Request deactivation?', <Stack><Text size="sm">The owner approves it in Approvals.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Send request', () => act('request-deactivation', 'Deactivation requested.', { reason: why })); }}>Request deactivation</Button>}
       {owner && ['ACTIVE', 'DEACTIVATION_REQUESTED'].includes(x.status) && <Button color="red" variant="light" onClick={() => confirmAction('Deactivate ' + x.name + '?', 'Deliveries stop. Payments and bottle returns are still allowed.', 'Deactivate', () => act('deactivate', x.name + ' deactivated.'))}>Deactivate</Button>}
       {owner && x.status === 'DEACTIVATED' && <Button variant="default" onClick={() => act('reactivate', x.name + ' is active again.')}>Reactivate</Button>}
       {owner && x.status === 'REJECTED' && <Button variant="default" onClick={() => act('review-again', x.name + ' is waiting for approval again.')}>Review again</Button>}
     </Group>}>
-      <Group><StatusBadge color={s[1]}>{s[0]}</StatusBadge><Text c="dimmed">{x.phone} · {x.address || 'No address'} · {x.area?.name ?? 'Area not set'}{x.idn ? ' · IDN ' + x.idn : ''} · registered {dateLabel(x.joinedOn)}{x.salesPerson ? ' · sales person ' + x.salesPerson.name : ''}</Text></Group>
+      <Group><StatusBadge color={s[1]}>{s[0]}</StatusBadge><Text c="dimmed">{x.phone} · {x.address || 'No address'} · {x.area?.name ?? 'Area not set'}{x.idn ? ' · IDN ' + x.idn : ''} · registered {dateLabel(x.joinedOn)}{x.salesPerson ? ' · sales person ' + x.salesPerson.name : ''}{signIn === 'temporary' ? (new Date(x.signIn.temporaryUntil) < new Date() ? ' · temporary password expired' : ' · temporary password until ' + dateLabel(x.signIn.temporaryUntil)) : signIn === 'none' ? ' · no app password yet' : ''}</Text></Group>
+      {temp && <TemporaryPassword t={temp} onClose={() => setTemp(null)} />}
       <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
         <Stat label="Water bill" value={waterText(x.waterBalance)} color={x.waterBalance > 0 ? 'red' : 'green'} sub={`Credit limit ${pkr(x.creditLimit)} · up to ${pkr(x.overpayLimit)} extra at the branch`} />
         <Stat label="19L bottles with customer" value={dep?.bottles ?? '…'} />

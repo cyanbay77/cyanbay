@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'api/session.dart';
 import 'config.dart';
+import 'providers.dart';
 import 'push.dart';
 import 'screens/auth_screen.dart';
 import 'screens/shell.dart';
@@ -15,12 +16,31 @@ Future<void> main() async {
   runApp(const ProviderScope(child: CustomerApp()));
 }
 
-class CustomerApp extends StatelessWidget {
+class CustomerApp extends ConsumerStatefulWidget {
   const CustomerApp({super.key});
+  @override
+  ConsumerState<CustomerApp> createState() => _CustomerAppState();
+}
+
+class _CustomerAppState extends ConsumerState<CustomerApp> {
+  final _nav = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    Session.onEnded = () {
+      if (!mounted) return;
+      ref.read(tabProvider.notifier).state = 0;
+      ref.read(qrOpenProvider.notifier).state = false;
+      _nav.currentState?.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const AuthScreen(notice: 'Your session has ended. Please sign in again.')), (_) => false);
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Cyan Bay',
+      navigatorKey: _nav,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(CB.teal), primary: const Color(CB.teal)),

@@ -8,6 +8,12 @@ class Session {
   static String? userName;
   static String? userId;
 
+  /// Goes up when a session is over, so an answer to an old request is not mixed into the next one.
+  static int epoch = 0;
+
+  /// Set by the app: opens the sign-in screen when the server ends the session.
+  static void Function()? onEnded;
+
   static Future<void> load() async {
     accessToken = await _s.read(key: 'access');
     refreshToken = await _s.read(key: 'refresh');
@@ -25,8 +31,15 @@ class Session {
   }
 
   static Future<void> clear() async {
+    epoch++;
     accessToken = null; refreshToken = null; userName = null; userId = null;
     await _s.deleteAll();
+  }
+
+  /// The server no longer accepts this session.
+  static Future<void> end() async {
+    if (!signedIn) return;
+    try { await clear(); } finally { onEnded?.call(); }
   }
 
   static bool get signedIn => refreshToken != null;

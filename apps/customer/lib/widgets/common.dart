@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config.dart';
 
 Future<bool> confirm(BuildContext context, String title, String text, {String ok = 'Confirm', bool danger = false}) async {
   final r = await showDialog<bool>(
@@ -27,4 +28,18 @@ class Pill extends StatelessWidget {
         decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(999)),
         child: Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700)),
       );
+}
+
+/// Shown when a page could not be loaded: the reason and a way to try again.
+class LoadError extends StatelessWidget {
+  final Object error;
+  final bool busy;
+  final VoidCallback onRetry;
+  const LoadError(this.error, {super.key, required this.onRetry, this.busy = false});
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        Text('$error', textAlign: TextAlign.center, style: const TextStyle(color: Color(CB.muted))),
+        const SizedBox(height: 12),
+        OutlinedButton(onPressed: busy ? null : onRetry, child: Text(busy ? 'Trying…' : 'Try again')),
+      ]);
 }
