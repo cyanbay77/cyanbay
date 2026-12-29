@@ -4,6 +4,7 @@ import '../api/session.dart';
 import '../config.dart';
 import '../push.dart';
 import '../widgets/back_circle.dart';
+import '../widgets/password_field.dart';
 import 'shell.dart';
 
 enum _Mode { welcome, signIn, signUp, code, ownPassword }
@@ -312,31 +313,38 @@ class _Field extends StatelessWidget {
   static OutlineInputBorder _border(Color c, [double w = 1]) => OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c, width: w));
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
-        const SizedBox(height: 6),
+  Widget build(BuildContext context) {
+    const style = TextStyle(fontFamily: _inter, fontSize: 16, color: Color(CB.ink));
+    final ValueChanged<String>? submit = onSubmitted == null ? null : (_) => onSubmitted!();
+    final decoration = InputDecoration(
+      hintText: hint,
+      hintStyle: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(0xFF8AA0A6)),
+      counterText: '',
+      filled: true,
+      fillColor: Colors.white,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      enabledBorder: _border(const Color(0xFFC6D7DB)),
+      focusedBorder: _border(const Color(CB.teal), 1.5),
+      border: _border(const Color(0xFFC6D7DB)),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
+      const SizedBox(height: 6),
+      if (obscure)
+        PasswordField(controller: controller, onSubmitted: submit, style: style, decoration: decoration)
+      else
         TextField(
           controller: controller,
           keyboardType: keyboard,
-          obscureText: obscure,
           maxLength: maxLength,
           textCapitalization: capitalize ? TextCapitalization.words : TextCapitalization.none,
-          onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
-          style: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(CB.ink)),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(0xFF8AA0A6)),
-            counterText: '',
-            filled: true,
-            fillColor: Colors.white,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            enabledBorder: _border(const Color(0xFFC6D7DB)),
-            focusedBorder: _border(const Color(CB.teal), 1.5),
-            border: _border(const Color(0xFFC6D7DB)),
-          ),
+          onSubmitted: submit,
+          style: style,
+          decoration: decoration,
         ),
-      ]);
+    ]);
+  }
 }
 
 const _buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(14)));

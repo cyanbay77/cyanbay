@@ -9,6 +9,7 @@ import '../format.dart';
 import '../providers.dart';
 import '../widgets/app_header.dart';
 import '../widgets/common.dart';
+import '../widgets/password_field.dart';
 import '../widgets/svg_icon.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
@@ -156,9 +157,9 @@ class ProfileScreen extends ConsumerWidget {
     await showDialog(context: context, builder: (d) => StatefulBuilder(builder: (d, set) => AlertDialog(
       title: const Text('Change password'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: current, obscureText: true, decoration: const InputDecoration(labelText: 'Current password')),
-        TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)')),
-        TextField(controller: again, obscureText: true, decoration: const InputDecoration(labelText: 'New password again')),
+        PasswordField(controller: current, decoration: const InputDecoration(labelText: 'Current password')),
+        PasswordField(controller: pw, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)')),
+        PasswordField(controller: again, decoration: const InputDecoration(labelText: 'New password again')),
         if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(err!, style: const TextStyle(color: Color(CB.red)))),
       ])),
       actions: [

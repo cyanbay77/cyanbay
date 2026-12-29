@@ -5,6 +5,7 @@ import '../config.dart';
 import '../data/outbox.dart';
 import '../location.dart';
 import '../widgets/common.dart';
+import '../widgets/password_field.dart';
 import 'home_screen.dart';
 
 /// Sign in with mobile number and password. First sign-in and forgotten password: SMS code, then a new password.
@@ -69,7 +70,7 @@ class _LoginScreenState extends State<LoginScreen> {
           TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number', hintText: '03001234567'), textInputAction: TextInputAction.next),
           const SizedBox(height: 12),
           if (!codeMode) ...[
-            TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Password'), onSubmitted: (_) => signIn()),
+            PasswordField(controller: password, decoration: const InputDecoration(labelText: 'Password'), onSubmitted: (_) => signIn()),
             const SizedBox(height: 16),
             FilledButton(onPressed: busy ? null : signIn, child: Text(busy ? 'Signing in…' : 'Sign in')),
             TextButton(onPressed: () => setState(() { codeMode = true; error = null; }), child: const Text('First sign-in or forgot password')),
@@ -77,7 +78,7 @@ class _LoginScreenState extends State<LoginScreen> {
             if (!codeSent) FilledButton(onPressed: busy ? null : sendCode, child: const Text('Send me an SMS code')),
             if (codeSent) ...[
               TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: '6-digit code')),
-              TextField(controller: newPw, obscureText: true, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)'), onSubmitted: (_) => verify()),
+              PasswordField(controller: newPw, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)'), onSubmitted: (_) => verify()),
               const SizedBox(height: 16),
               FilledButton(onPressed: busy ? null : verify, child: const Text('Set password and sign in')),
               TextButton(onPressed: busy ? null : sendCode, child: const Text('Send the code again')),
