@@ -67,7 +67,7 @@ class _LoginScreenState extends State<LoginScreen> {
           TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number', hintText: '03001234567'), textInputAction: TextInputAction.next),
           const SizedBox(height: 12),
           if (!codeMode) ...[
-            TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Password'), onSubmitted: (_) => signIn()),
+            _PasswordField(key: ObjectKey(password), label: 'Password', controller: password, onSubmitted: signIn),
             const SizedBox(height: 16),
             FilledButton(onPressed: busy ? null : signIn, child: Text(busy ? 'Signing in…' : 'Sign in')),
             TextButton(onPressed: () => setState(() { codeMode = true; error = null; }), child: const Text('First sign-in or forgot password')),
@@ -75,7 +75,7 @@ class _LoginScreenState extends State<LoginScreen> {
             if (!codeSent) FilledButton(onPressed: busy ? null : sendCode, child: const Text('Send me an SMS code')),
             if (codeSent) ...[
               TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: '6-digit code')),
-              TextField(controller: newPw, obscureText: true, decoration: const InputDecoration(labelText: 'New password (at least 6 characters)'), onSubmitted: (_) => verify()),
+              _PasswordField(key: ObjectKey(newPw), label: 'New password (at least 6 characters)', controller: newPw, onSubmitted: verify),
               const SizedBox(height: 16),
               FilledButton(onPressed: busy ? null : verify, child: const Text('Set password and sign in')),
               TextButton(onPressed: busy ? null : sendCode, child: const Text('Send the code again')),
@@ -87,4 +87,35 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+/// A password box with an eye button that shows or hides what was typed. Starts hidden.
+class _PasswordField extends StatefulWidget {
+  final String label;
+  final TextEditingController controller;
+  final VoidCallback onSubmitted;
+  const _PasswordField({super.key, required this.label, required this.controller, required this.onSubmitted});
+  @override
+  State<_PasswordField> createState() => _PasswordFieldState();
+}
+
+class _PasswordFieldState extends State<_PasswordField> {
+  bool _visible = false;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: widget.controller,
+        obscureText: !_visible,
+        autocorrect: false,
+        enableSuggestions: false,
+        onSubmitted: (_) => widget.onSubmitted(),
+        decoration: InputDecoration(
+          labelText: widget.label,
+          suffixIcon: IconButton(
+            onPressed: () => setState(() => _visible = !_visible),
+            icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 22, color: const Color(CB.muted)),
+            tooltip: _visible ? 'Hide password' : 'Show password',
+          ),
+        ),
+      );
 }
