@@ -4,7 +4,6 @@ import '../api/session.dart';
 import '../config.dart';
 import '../push.dart';
 import '../widgets/back_circle.dart';
-import '../widgets/password_field.dart';
 import 'shell.dart';
 
 enum _Mode { welcome, signIn, signUp, code, ownPassword }
@@ -329,31 +328,39 @@ class _FieldState extends State<_Field> {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
+        Text(widget.label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
         const SizedBox(height: 6),
         TextField(
-          controller: controller,
-          keyboardType: keyboard,
-          obscureText: obscure,
-          maxLength: maxLength,
-          textCapitalization: capitalize ? TextCapitalization.words : TextCapitalization.none,
-          onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+          controller: widget.controller,
+          keyboardType: widget.keyboard,
+          obscureText: widget.obscure && !_visible,
+          autocorrect: !widget.obscure,
+          enableSuggestions: !widget.obscure,
+          maxLength: widget.maxLength,
+          textCapitalization: widget.capitalize ? TextCapitalization.words : TextCapitalization.none,
+          onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
           style: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(CB.ink)),
           decoration: InputDecoration(
-            hintText: hint,
+            hintText: widget.hint,
             hintStyle: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(0xFF8AA0A6)),
             counterText: '',
             filled: true,
             fillColor: Colors.white,
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            suffixIcon: !widget.obscure
+                ? null
+                : IconButton(
+                    onPressed: () => setState(() => _visible = !_visible),
+                    icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 22, color: const Color(CB.muted)),
+                    tooltip: _visible ? 'Hide password' : 'Show password',
+                  ),
             enabledBorder: _border(const Color(0xFFC6D7DB)),
             focusedBorder: _border(const Color(CB.teal), 1.5),
             border: _border(const Color(0xFFC6D7DB)),
           ),
         ),
-    ]);
-  }
+      ]);
 }
 
 const _buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(14)));

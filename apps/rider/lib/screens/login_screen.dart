@@ -7,7 +7,6 @@ import '../data/outbox.dart';
 import '../location.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/password_field.dart';
 import 'home_screen.dart';
 
 /// Sign in with mobile number and password. First sign-in and forgotten password: SMS code, then a new password.
