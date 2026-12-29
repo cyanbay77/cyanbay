@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ApiError, errText, post } from '../api';
 import { useAuth } from '../auth';
 import { digits } from '../format';
-import { Err } from '../ui';
+import { Err, PasswordField } from '../ui';
 
 export default function SignIn() {
   const { signIn } = useAuth();
@@ -30,24 +30,24 @@ export default function SignIn() {
   };
 
   return (
-    <form className="signin" onSubmit={submit} noValidate>
-      <span className="h24">Cyan Bay · Branch</span>
+    <div className="signin"><form onSubmit={submit} noValidate>
+      <h1 className="h24">Cyan Bay · Branch</h1>
       {first ? (
         <>
           <span className="lead0">First sign-in: type the 6-digit code sent to {phone} by SMS, then choose your password.</span>
           <label className="field g6">SMS code<input className="in h48 r12" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => { setCode(digits(e.target.value)); setErr(''); }} placeholder="6 digits" /></label>
-          <label className="field g6">New password<input className="in h48 r12" type="password" autoComplete="new-password" value={pw} onChange={(e) => { setPw(e.target.value); setErr(''); }} placeholder="At least 6 characters" /></label>
+          <PasswordField key="new" isNew label="New password" value={pw} onChange={(v) => { setPw(v); setErr(''); }} placeholder="At least 6 characters" />
         </>
       ) : (
         <>
           <span className="lead0">Sign in to record counter sales at your branch.</span>
           <label className="field g6">Mobile number<input className="in h48 r12" type="tel" autoComplete="username" value={phone} onChange={(e) => { setPhone(e.target.value); setErr(''); }} placeholder="03xx xxxxxxx" /></label>
-          <label className="field g6">Password<input className="in h48 r12" type="password" autoComplete="current-password" value={pw} onChange={(e) => { setPw(e.target.value); setErr(''); }} placeholder="Your password" /></label>
+          <PasswordField key="current" label="Password" value={pw} onChange={(v) => { setPw(v); setErr(''); }} placeholder="Your password" />
         </>
       )}
-      <Err>{err}</Err>
       <button className="btn-main" disabled={busy}>{first ? 'Set password and sign in' : 'Sign in'}</button>
-      {first && <><button type="button" className="btn-plain" disabled={busy} onClick={() => run(sendCode)}>Send the code again</button><button type="button" className="btn-plain" onClick={() => { setFirst(false); setPw(''); setCode(''); setErr(''); }}>Back</button></>}
-    </form>
+      {first && <><button type="button" className="signin-link" disabled={busy} onClick={() => run(sendCode)}>Send the code again</button><button type="button" className="signin-link" onClick={() => { setFirst(false); setPw(''); setCode(''); setErr(''); }}>Back</button></>}
+      <Err>{err}</Err>
+    </form></div>
   );
 }

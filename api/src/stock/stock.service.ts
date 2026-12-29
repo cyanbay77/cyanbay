@@ -40,8 +40,8 @@ export class StockService {
     return actor.role === 'BRANCH_REP' ? actor.branchId ?? null : null;
   }
 
-  async onHand(holder: string, db: Db = this.prisma): Promise<Record<string, number>> {
-    const rows = await db.stockMove.groupBy({ by: ['productId'], where: { holder }, _sum: { qty: true } });
+  async onHand(holder: string, db: Db = this.prisma, upTo?: string): Promise<Record<string, number>> {
+    const rows = await db.stockMove.groupBy({ by: ['productId'], where: { holder, postingDate: upTo ? { lte: toDbDate(upTo) } : undefined }, _sum: { qty: true } });
     return Object.fromEntries(rows.map((r) => [r.productId, r._sum.qty ?? 0]));
   }
 
@@ -83,11 +83,12 @@ export class StockService {
 
   private canSee(actor: Actor, p: Place) { return canViewAll(actor) || p.holder === actor.branchId; }
 
-  async summary(actor: Actor) {
+  /** `upTo`: what was held at the end of a past day (what was in transit then is not known). */
+  async summary(actor: Actor, upTo?: string) {
     const products = await this.products(), own = await this.holderOf(actor);
     const rows = [];
     for (const p of (await this.places()).filter((x) => this.canSee(actor, x))) {
-      const [have, sent] = [await this.onHand(p.holder), await this.inTransit(p.holder)];
+      const [have, sent] = [await this.onHand(p.holder, this.prisma, upTo), upTo ? {} as Record<string, number> : await this.inTransit(p.holder)];
       rows.push({ ...p, mine: p.holder === own, items: products.map((x) => ({ productId: x.id, name: x.name, qty: have[x.id] ?? 0, inTransit: sent[x.id] ?? 0, free: (have[x.id] ?? 0) - (sent[x.id] ?? 0) })) });
     }
     return { products: products.map((p) => ({ id: p.id, name: p.name })), places: rows };

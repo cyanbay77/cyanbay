@@ -4,7 +4,7 @@ import { ApiError, post } from '../api';
 import { useAuth } from '../auth';
 import { pkr, roleName } from '../format';
 import { phoneText, useHome } from './data';
-import { Icon, Main, Pushed, useUi } from './kit';
+import { Icon, Main, PasswordField, Pushed, useUi } from './kit';
 import logo from './assets/logo.png';
 import './branch.css';
 
@@ -31,7 +31,7 @@ function useRun() {
 
 /** SMS code, then a new password: first sign-in, forgotten password and change password. */
 function CodeForm({ phone, onBack, onDone, sendFirst }: { phone: string; onBack: () => void; onDone: (d: any) => Promise<unknown>; sendFirst: boolean }) {
-  const { busy, err, run } = useRun();
+  const { busy, err, setErr, run } = useRun();
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState('');
   const [pw, setPw] = useState('');
@@ -39,12 +39,12 @@ function CodeForm({ phone, onBack, onDone, sendFirst }: { phone: string; onBack:
   const once = useRef(false);
   useEffect(() => { if (sendFirst && !once.current) { once.current = true; send(); } }, []); // eslint-disable-line
   return (
-    <AuthPage onBack={onBack} onSubmit={() => run(async () => onDone(await post('/auth/otp/verify', { audience: 'staff', phone, code, newPassword: pw })))}>
+    <AuthPage onBack={onBack} onSubmit={() => (code.length < 6 ? setErr('Enter the 6-digit SMS code.') : pw.length < 6 ? setErr('Choose a password of at least 6 characters.') : run(async () => onDone(await post('/auth/otp/verify', { audience: 'staff', phone, code, newPassword: pw }))))}>
       <div className="lead"><h1>Enter the SMS code</h1><p>{sent ? `Sent to ${phoneText(phone)}. Then choose a password.` : busy ? `Sending a code to ${phoneText(phone)}…` : 'Then choose a password.'}</p></div>
       <label className="cbb-field">6-digit SMS code<input className="cbb-input code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
-      <label className="cbb-field">New password<input className="cbb-input" type="password" autoComplete="new-password" placeholder="At least 6 characters" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      <PasswordField isNew label="New password" placeholder="At least 6 characters" value={pw} onChange={setPw} />
       {err && <div className="cbb-note bad" role="alert">{err}</div>}
-      <button className="cbb-btn" style={{ marginTop: 14 }} disabled={busy || code.length < 6 || pw.length < 6}>Set password and sign in</button>
+      <button className="cbb-btn" style={{ marginTop: 14 }} disabled={busy}>Set password and sign in</button>
       <button type="button" className="cbb-link" disabled={busy} onClick={send}>Send the code again</button>
     </AuthPage>
   );
@@ -63,20 +63,20 @@ export function BranchLogin() {
     await signIn(d.accessToken, d.refreshToken);
     nav('/', { replace: true });
   };
-  const login = () => run(async () => {
+  const login = () => (!phone.trim() || !password ? setErr('Enter your mobile number and password.') : run(async () => {
     try { await done(await post('/auth/staff/login', { phone, password })); }
     catch (e) { if (e instanceof ApiError && e.code === 'SET_PASSWORD') { setMode('code'); return; } throw e; }
-  });
+  }));
   if (mode === 'code') return <div className="cbb-app"><CodeForm phone={phone} sendFirst onBack={() => setMode('pw')} onDone={done} /></div>;
   return (
     <div className="cbb-app">
       <AuthPage onSubmit={login}>
         <div className="lead"><h1>Branch sign in</h1><p>Use your staff mobile number to open your counter.</p></div>
         <label className="cbb-field">Mobile number<input className="cbb-input" type="tel" autoComplete="username" placeholder="03xx xxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
-        <label className="cbb-field">Password<input className="cbb-input" type="password" autoComplete="current-password" placeholder="Your password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <PasswordField label="Password" placeholder="Your password" value={password} onChange={setPassword} />
         <button type="button" className="cbb-link" style={{ alignSelf: 'flex-end' }} onClick={() => { if (phone.replace(/\D/g, '').length < 10) setErr('Enter your mobile number first.'); else { setErr(null); setMode('code'); } }}>First sign-in or forgot password?</button>
         {err && <div className="cbb-note bad" role="alert">{err}</div>}
-        <button className="cbb-btn" disabled={busy || !phone || !password}>Sign in</button>
+        <button className="cbb-btn" disabled={busy}>Sign in</button>
       </AuthPage>
     </div>
   );

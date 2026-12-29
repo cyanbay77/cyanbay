@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../api';
 
@@ -11,6 +11,8 @@ const PATHS = {
   lock: 'M5.800 9.200h8.400q1.600 0 1.600 1.600v5.100q0 1.600-1.600 1.600H5.800q-1.600 0-1.600-1.600v-5.100q0-1.600 1.600-1.600zM6.700 9.200V5.800a3.300 3.300 0 0 1 6.600 0v3.400',
   person: 'M13.300 6.700a3.300 3.300 0 1 1-6.600 0 3.300 3.300 0 0 1 6.600 0zM3.300 17.500a6.700 6.700 0 0 1 13.400 0',
   out: 'M5.800 14.200l8.400-8.400M7.500 5.800h6.700v6.700',
+  eye: 'M1.700 10S4.700 4.200 10 4.200 18.300 10 18.300 10 15.300 15.800 10 15.800 1.700 10 1.700 10zM12.500 10a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z',
+  eyeOff: 'M8.200 4.400A8 8 0 0 1 10 4.200c5.300 0 8.300 5.800 8.300 5.800a15 15 0 0 1-1.800 2.600M11.800 11.800a2.500 2.500 0 1 1-3.600-3.600M14.900 14.900A8.400 8.400 0 0 1 10 15.800C4.700 15.800 1.700 10 1.700 10a15.400 15.400 0 0 1 4.200-4.900M2.500 2.500l15 15',
   back: 'M12.500 4l-6 6 6 6',
   next: 'M7.500 15l5-5-5-5',
   check: 'M4.200 10.400l3.700 3.700 7.900-7.900',
@@ -31,6 +33,21 @@ export type IconName = keyof typeof PATHS;
 export const Icon = ({ name, size = 20, stroke = 2 }: { name: IconName; size?: number; stroke?: number }) => (
   <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>
 );
+
+/** Password field with an eye button that shows or hides what was typed. */
+export function PasswordField({ label, value, onChange, placeholder, isNew }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; isNew?: boolean }) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="cbb-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="cbb-pw">
+        <input id={id} className="cbb-input" type={shown ? 'text' : 'password'} autoComplete={isNew ? 'new-password' : 'current-password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" aria-label={shown ? 'Hide password' : 'Show password'} aria-controls={id} onMouseDown={(e) => e.preventDefault()} onClick={() => setShown(!shown)}><Icon name={shown ? 'eyeOff' : 'eye'} stroke={1.7} /></button>
+      </div>
+    </div>
+  );
+}
 
 // ------------------------------------------------------------ messages and confirm sheet
 interface Ask { title: string; reason?: string; lines?: [string, ReactNode][]; text?: string; ok?: string; danger?: boolean }

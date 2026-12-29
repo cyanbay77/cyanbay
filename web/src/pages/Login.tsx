@@ -1,7 +1,13 @@
 import { useState } from 'react';
-import { Anchor, Button, PasswordInput, Stack, TextInput, Title, Alert } from '@mantine/core';
+import { Anchor, Button, PasswordInput, PasswordInputProps, Stack, TextInput, Title, Alert } from '@mantine/core';
 import { post, ApiError } from '../api';
 import { useAuth } from '../auth';
+
+/** Mantine's eye button, reachable by keyboard and named for screen readers. */
+function Password(props: PasswordInputProps) {
+  const [shown, setShown] = useState(false);
+  return <PasswordInput {...props} visible={shown} onVisibilityChange={setShown} visibilityToggleButtonProps={{ tabIndex: 0, 'aria-label': shown ? 'Hide password' : 'Show password', 'aria-pressed': undefined, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); setShown(!shown); } } }} />;
+}
 
 /** Staff sign-in. First sign-in and forgotten password: SMS code, then a new password. Enter submits. */
 export default function Login() {
@@ -36,7 +42,7 @@ export default function Login() {
             <TextInput label="Mobile number" placeholder="03001234567" value={phone} onChange={(e) => setPhone(e.currentTarget.value)} autoFocus />
             {mode === 'pw' ? (
               <>
-                <PasswordInput label="Password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} />
+                <Password key="current" label="Password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} />
                 <Button type="submit" loading={busy}>Sign in</Button>
                 <Anchor component="button" type="button" size="sm" onClick={() => { setMode('code'); setErr(null); }}>First sign-in or forgot password</Anchor>
               </>
@@ -45,7 +51,7 @@ export default function Login() {
                 {!sent ? <Button type="submit" loading={busy}>Send me an SMS code</Button> : (
                   <>
                     <TextInput label="6-digit code" value={code} onChange={(e) => setCode(e.currentTarget.value)} maxLength={6} />
-                    <PasswordInput label="New password (at least 6 characters)" value={newPw} onChange={(e) => setNewPw(e.currentTarget.value)} />
+                    <Password key="new" label="New password (at least 6 characters)" value={newPw} onChange={(e) => setNewPw(e.currentTarget.value)} />
                     <Button type="submit" loading={busy}>Set password and sign in</Button>
                     <Anchor component="button" type="button" size="sm" onClick={sendCode}>Send the code again</Anchor>
                   </>
