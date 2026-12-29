@@ -99,7 +99,8 @@ enum ProductKind {
 }
 
 model Product {
-  id                 String      @id // short code, e.g. R19, R13, OPEN, OFF, DEP
+  id                 String      @id // fixed internal key, e.g. R19, R13, OPEN, OFF, DEP
+  code               String      @unique // the code people see and can change, e.g. 19L
   name               String
   kind               ProductKind
   litres             Decimal?    @db.Decimal(8, 2)
@@ -672,6 +673,7 @@ model Banner {
 
 model StoreItem {
   id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique // e.g. SI001
   name        String
   description String?
   photoUrl    String?  @map("photo_url")
@@ -771,4 +773,12 @@ model AppSetting {
   updatedById String?  @map("updated_by_id") @db.Uuid
 
   @@map("app_settings")
+}
+
+/// Last number given out for automatically generated codes (areas, branches, products, store items).
+model CodeCounter {
+  key  String @id
+  last Int    @default(0)
+
+  @@map("code_counters")
 }

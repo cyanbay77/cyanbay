@@ -2,7 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { CustomerStatus } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
 import { Db, PrismaService } from '../common/prisma.service';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
+import { mayActOn } from '../common/access';
 import { fromDbDate, todayPk, toDbDate } from '../common/dates';
 import { normalizePhone } from '../common/phone';
 import { AuthService } from '../auth/auth.service';
@@ -22,9 +23,9 @@ export class CustomersService {
 
   label(c: { name: string; number: string; phone: string }) { return `${c.number} · ${c.name} · ${c.phone}`; }
 
-  /** Which customers a staff member may see: owner all; admin all but Master branch; rider his areas; rep search only. */
+  /** Which customers a staff member may see: owner and admin all; rider his areas; rep search only (no Master branch). */
   private async scope(actor: Actor): Promise<Prisma.CustomerWhereInput> {
-    if (actor.role === 'OWNER') return {};
+    if (canViewAll(actor)) return {};
     if (actor.role === 'RIDER') return { area: { riderId: actor.id } };
     return { OR: [{ areaId: null }, { area: { branch: { isMaster: false } } }] };
   }
@@ -36,10 +37,10 @@ export class CustomersService {
       text ? { OR: [{ name: { contains: text, mode: 'insensitive' } }, { number: { contains: text, mode: 'insensitive' } }, { phone: { contains: text.replace(/\D/g, '') || text } }, { idn: { contains: text, mode: 'insensitive' } }] } : {}] };
     const [total, rows] = await Promise.all([
       this.prisma.customer.count({ where }),
-      this.prisma.customer.findMany({ where, include: { area: true }, orderBy: { number: 'asc' }, take: Math.min(q.take ?? 50, 500), skip: q.skip ?? 0 }),
+      this.prisma.customer.findMany({ where, include: { area: { include: { branch: true } } }, orderBy: { number: 'asc' }, take: Math.min(q.take ?? 50, 500), skip: q.skip ?? 0 }),
     ]);
     const out = [];
-    for (const c of rows) out.push({ id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, joinedOn: fromDbDate(c.joinedOn), addedVia: c.addedVia, area: c.area ? { id: c.area.id, name: c.area.name } : null, creditLimit: c.creditLimit, balance: await this.ledger.balance('ar:' + c.id) });
+    for (const c of rows) out.push({ id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, joinedOn: fromDbDate(c.joinedOn), addedVia: c.addedVia, area: c.area ? { id: c.area.id, name: c.area.name, isMaster: c.area.branch.isMaster } : null, creditLimit: c.creditLimit, balance: await this.ledger.balance('ar:' + c.id) });
     return { total, rows: out };
   }
 
@@ -49,7 +50,7 @@ export class CustomersService {
     const prices = await this.pricing.customerPrices(c.id);
     return {
       id: c.id, number: c.number, idn: c.idn, name: c.name, phone: c.phone, address: c.address, status: c.status, commercial: c.commercial,
-      area: c.area ? { id: c.area.id, name: c.area.name, branchId: c.area.branchId, deliveryDays: c.area.deliveryDays } : null,
+      area: c.area ? { id: c.area.id, name: c.area.name, branchId: c.area.branchId, ...(actor.kind === 'staff' ? { isMaster: c.area.branch.isMaster } : {}), deliveryDays: c.area.deliveryDays } : null,
       creditLimit: c.creditLimit, overpayLimit: c.overpayLimit, payStyle: c.payStyle, pin: c.pinLat != null ? { lat: Number(c.pinLat), lng: Number(c.pinLng), source: c.pinSource } : null,
       joinedOn: fromDbDate(c.joinedOn), approvedOn: fromDbDate(c.approvedOn), addedVia: c.addedVia,
       prices, waterBalance: await this.ledger.balance('ar:' + c.id),
@@ -67,16 +68,17 @@ export class CustomersService {
   }
 
   /** Staff adds a customer. The owner's go live at once with the area's prices and a temporary password; others wait for the owner. */
-  async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean; salesPersonId?: string }) {
+  async create(actor: Actor, d: { name: string; phone: string; address?: string; areaId: string; idn?: string; commercial?: boolean; salesPersonId?: string; creditLimit?: number; overpayLimit?: number }) {
     const phone = normalizePhone(d.phone);
+    if (actor.role !== 'OWNER' && (d.creditLimit != null || d.overpayLimit != null)) throw new ForbiddenException('Only the owner sets limits.');
     if (await this.prisma.customer.findUnique({ where: { phone } })) throw new ConflictException('This mobile number is already registered.');
-    const area = await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } });
-    if (!area) throw new BadRequestException('Pick the service area.');
+    const area = await this.prisma.serviceArea.findUnique({ where: { id: d.areaId }, include: { branch: true } });
+    if (!area || (area.branch.isMaster && actor.role !== 'OWNER')) throw new BadRequestException('Pick the service area.');
     await this.checkSalesPerson(d.salesPersonId);
     const owner = actor.role === 'OWNER';
     const temp = owner ? await this.auth.temporaryPassword() : null;
     return this.prisma.$transaction(async (db) => {
-      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn || null, commercial: !!d.commercial, salesPersonId: d.salesPersonId ?? null, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null, ...temp?.data } });
+      const c = await db.customer.create({ data: { name: d.name.trim(), phone, address: d.address?.trim() || null, areaId: area.id, idn: d.idn?.trim() || null, commercial: !!d.commercial, creditLimit: d.creditLimit ?? undefined, overpayLimit: d.overpayLimit ?? undefined, salesPersonId: d.salesPersonId ?? null, status: owner ? 'ACTIVE' : 'PENDING', addedVia: 'staff', addedById: actor.id, approvedOn: owner ? toDbDate(todayPk()) : null, approvedById: owner ? actor.id : null, ...temp?.data } });
       await db.customerStatusLog.create({ data: { customerId: c.id, toStatus: c.status, byId: actor.id, byName: actor.name, reason: owner ? 'Added by the owner' : 'Added, waiting for owner approval' } });
       await this.accounts.ensureCustomerAccount(c, db);
       if (owner) await this.copyAreaPrices(db, actor, c.id, area.id, todayPk(), {});
@@ -141,6 +143,7 @@ export class CustomersService {
 
   async requestDeactivation(actor: Actor, id: string, reason: string) {
     const c = await this.need(id, ['ACTIVE']);
+    await mayActOn(this.prisma, actor, id);
     return this.prisma.$transaction((db) => this.setStatus(db, actor, c, 'DEACTIVATION_REQUESTED', reason, 'Deactivation requested'));
   }
 
@@ -166,14 +169,24 @@ export class CustomersService {
     return c;
   }
 
-  async update(actor: Actor, id: string, d: Partial<{ name: string; address: string; areaId: string; idn: string; creditLimit: number; overpayLimit: number; commercial: boolean; payStyle: string; pinLat: number; pinLng: number; salesPersonId: string | null }>) {
+  async update(actor: Actor, id: string, d: Partial<{ name: string; phone: string; address: string; areaId: string; idn: string; creditLimit: number; overpayLimit: number; commercial: boolean; payStyle: string; pinLat: number; pinLng: number; salesPersonId: string | null }>) {
     const before = await this.prisma.customer.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Customer not found.');
     if (d.areaId && !(await this.prisma.serviceArea.findUnique({ where: { id: d.areaId } }))) throw new BadRequestException('Unknown service area.');
     await this.checkSalesPerson(d.salesPersonId);
-    const c = await this.prisma.customer.update({ where: { id }, data: { name: d.name?.trim(), address: d.address, areaId: d.areaId, idn: d.idn, creditLimit: d.creditLimit, overpayLimit: d.overpayLimit, commercial: d.commercial, payStyle: d.payStyle, salesPersonId: d.salesPersonId, pinLat: d.pinLat, pinLng: d.pinLng, pinSource: d.pinLat != null ? 'owner' : undefined } });
-    if (d.name) await this.accounts.ensureCustomerAccount(c);
-    await this.audit.log(actor, 'Customer changed', this.label(c), null, d as any);
+    const phone = d.phone == null ? undefined : normalizePhone(d.phone), moved = !!phone && phone !== before.phone;
+    if (moved && (await this.prisma.customer.findUnique({ where: { phone } }))) throw new ConflictException('This mobile number is already registered.');
+    const text = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
+    const data = { name: d.name?.trim(), phone, address: text(d.address), areaId: d.areaId ?? undefined, idn: text(d.idn), creditLimit: d.creditLimit ?? undefined, overpayLimit: d.overpayLimit ?? undefined, commercial: d.commercial ?? undefined, payStyle: d.payStyle ?? undefined, salesPersonId: d.salesPersonId, pinLat: d.pinLat, pinLng: d.pinLng, pinSource: d.pinLat != null ? 'owner' : undefined };
+    await this.prisma.$transaction(async (db) => {
+      const c = await db.customer.update({ where: { id }, data });
+      if (d.name) await this.accounts.ensureCustomerAccount(c, db);
+      if (moved) await this.auth.dropCodes('customer', before.phone, db);
+      const keys = (Object.keys(data) as (keyof typeof data)[]).filter((k) => data[k] !== undefined && String(before[k] ?? '') !== String(c[k] ?? ''));
+      const pick = (x: typeof c) => Object.fromEntries(keys.map((k) => [k, x[k] == null || typeof x[k] !== 'object' ? x[k] : Number(x[k])]));
+      await this.audit.log(actor, 'Customer changed', this.label(c), null, { before: pick(before), after: pick(c) }, db);
+    });
+    if (moved) await this.auth.revokeAll('customer', id);
     return this.get(actor, id);
   }
 

@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Handover, Prisma } from '../generated/prisma/client';
 import { Role } from '../generated/prisma/enums';
 import { Db, PrismaService } from '../common/prisma.service';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
 import { isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { lockFor, money } from '../common/lock';
 import { AuditService } from '../audit/audit.service';
@@ -109,11 +109,11 @@ export class HandoversService {
     return h.toAccount ? a.role === 'ACCOUNTANT' : h.toUserId === a.id;
   }
 
-  /** The handovers this person sent or receives (the owner: all). */
+  /** The handovers this person sent or receives (the owner and the admin: all). */
   where(a: Actor): Prisma.HandoverWhereInput {
-    if (a.role === 'OWNER') return {};
+    if (canViewAll(a)) return {};
     if (a.role === 'ACCOUNTANT') return { toAccount: { not: null } };
-    const holder = a.role === 'ADMIN' ? ADM : a.role === 'BRANCH_REP' ? a.branchId : null;
+    const holder = a.role === 'BRANCH_REP' ? a.branchId : null;
     return { OR: [{ fromUserId: a.id }, { toUserId: a.id }, ...(holder ? [{ toHolder: holder }, { fromHolder: holder }] : [])] };
   }
 

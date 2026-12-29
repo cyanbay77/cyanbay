@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { lockFor, money } from '../common/lock';
 import { AuditService } from '../audit/audit.service';
@@ -81,7 +81,7 @@ export class StockService {
 
   text(items: (StockItem & { name: string })[]) { return items.map((i) => `${i.qty} × ${i.name}`).join(', '); }
 
-  private canSee(actor: Actor, p: Place) { return actor.role === 'OWNER' || (actor.role === 'ADMIN' ? !p.master : p.holder === actor.branchId); }
+  private canSee(actor: Actor, p: Place) { return canViewAll(actor) || p.holder === actor.branchId; }
 
   async summary(actor: Actor) {
     const products = await this.products(), own = await this.holderOf(actor);

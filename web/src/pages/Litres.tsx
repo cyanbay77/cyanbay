@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { addDays, dateLabel, dayLabel, monthLabel, num, pkr, prevMonth, signed, thisMonth, todayPk } from '../format';
-import { Bar, Card, Csv, Empty, Filter, FromTo, Page, R, Stat, StatusBadge, Th, TreeRow, TreeTable, confirmAction, fail, ok } from '../components/ui';
+import { Bar, Card, Csv, Empty, Filter, FromTo, R, Stat, StatusBadge, Th, TreeRow, TreeTable, confirmAction, fail, ok } from '../components/ui';
 
 const monday = (d: string) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
 const VIEWS = { day: (d: string) => d, week: monday, month: (d: string) => d.slice(0, 7) };
@@ -44,7 +44,7 @@ export default function Litres() {
   }, [rows, products.length]); // eslint-disable-line
   const name = (list: any[] | undefined, id: string | null) => list?.find((x) => x.id === id)?.name ?? '';
   return (
-    <Page title="Litres sold" actions={<Csv name={`litres-sold-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, Branch: name(data?.branches, r.branchId), 'Service area': r.areaId === 'COUNTER' ? 'Counter (walk-in)' : name(data?.areas, r.areaId), 'Bottle type': name(data?.products, r.productId), Litres: r.litres, 'Sales PKR': r.sales }))} />}>
+    <Stack>
       <Card><Group align="flex-end" wrap="wrap">
         <FromTo {...{ from, to, setFrom, setTo }} />
         <div><Text size="sm" fw={500}>View</Text><SegmentedControl value={view} onChange={(v) => setView(v as View)} data={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }]} /></div>
@@ -53,6 +53,7 @@ export default function Litres() {
         <Filter label="Bottle type" data={(data?.products ?? []).map((p: any) => ({ value: p.id, label: p.name }))} value={f.product} onChange={(v) => setF({ ...f, product: v })} />
         <div><Text size="sm" fw={500}>Chart labels</Text><SegmentedControl value={marks} onChange={setMarks} data={[{ value: 'litres', label: 'Litres' }, { value: 'both', label: 'Dates and litres' }]} /></div>
         {(f.branch.length || f.area.length || f.product.length) > 0 && <Button variant="subtle" onClick={() => setF({ branch: [], area: [], product: [] })}>Clear filters</Button>}
+        <div style={{ marginLeft: 'auto' }}><Csv name={`litres-sold-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, Branch: name(data?.branches, r.branchId), 'Service area': r.areaId === 'COUNTER' ? 'Counter (walk-in)' : name(data?.areas, r.areaId), 'Bottle type': name(data?.products, r.productId), Litres: r.litres, 'Sales PKR': r.sales }))} /></div>
       </Group></Card>
       <SimpleGrid cols={{ base: 1, xs: 2 }}><Stat label="Litres" value={num(total.litres) + ' L'} /><Stat label="Sales" value={pkr(total.sales)} sub="A no-QR sale's amount shows once it is allocated to a customer." /></SimpleGrid>
       <Card>
@@ -61,7 +62,7 @@ export default function Litres() {
       </Card>
       {rows.length > 0 && <Card><Text fw={600} mb="xs">Breakdown (litres)</Text><TreeTable first="Month › week › day" columns={[...products.map((p) => p.name), 'Total litres', 'Sales PKR']} rows={tree} open={[thisMonth()]} /></Card>}
       <SystemVsMeter />
-    </Page>
+    </Stack>
   );
 }
 

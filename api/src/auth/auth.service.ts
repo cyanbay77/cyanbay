@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { createHash, createHmac, randomBytes, randomInt } from 'crypto';
-import { PrismaService } from '../common/prisma.service';
+import { Db, PrismaService } from '../common/prisma.service';
 import { Actor, SubjectKind } from '../common/auth.types';
 import { normalizePhone } from '../common/phone';
 import { SmsService } from '../sms/sms.service';
@@ -187,6 +187,11 @@ export class AuthService {
     // with it go the person's used tokens, so the one before this cannot be repeated after signing out
     if (rt) await this.prisma.refreshToken.updateMany({ where: { subjectType: rt.subjectType, subjectId: rt.subjectId, revokedAt: null, OR: [{ id: rt.id }, { usedAt: { not: null } }] }, data: { revokedAt: new Date() } });
     return { ok: true };
+  }
+
+  /** After a change of mobile number: codes sent to the old number stop working. */
+  dropCodes(audience: SubjectKind, phone: string, db: Db) {
+    return db.otpCode.updateMany({ where: { phone, audience, usedAt: null }, data: { usedAt: new Date() } });
   }
 
   revokeAll(kind: SubjectKind, id: string) {

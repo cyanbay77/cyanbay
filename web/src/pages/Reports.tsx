@@ -6,9 +6,14 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { addDays, dateLabel, dayLabel, depositText, lastDay, monthLabel, num, pkr, prevMonth, signed, thisMonth, todayPk } from '../format';
 import { Bar, Card, Csv, CustomerLink, DataTable, Empty, Page, R, Stat, StatusBadge, Th, fail, ok } from '../components/ui';
+import { CashFlow, ProfitLoss } from './Finance';
+import Litres from './Litres';
 
 const TABS = [
-  { value: 'month-end', label: 'Month-end', owner: true },
+  { value: 'month-end', label: 'Month-end' },
+  { value: 'cashflow', label: 'Cash flow' },
+  { value: 'pnl', label: 'Profit & loss' },
+  { value: 'water', label: 'Litres sold' },
   { value: 'branches', label: 'Branches' },
   { value: 'areas', label: 'Service areas' },
   { value: 'balances', label: 'Customer balances' },
@@ -17,11 +22,11 @@ const TABS = [
   { value: 'deactivated', label: 'Deactivated customers' },
 ];
 
-/** Reports by posting date (Pakistan dates). Month-end: owner only; profit and loss, cash flow and litres sold have their own pages. The admin never sees the Master branch. */
+/** Reports by posting date (Pakistan dates). */
 export default function Reports() {
   const { me } = useAuth();
   const owner = me!.role === 'OWNER';
-  const tabs = TABS.filter((t) => owner || !t.owner);
+  const tabs = TABS;
   const { tab } = useParams();
   const nav = useNavigate();
   const cur = tabs.find((t) => t.value === tab)?.value ?? tabs[0].value;
@@ -30,6 +35,9 @@ export default function Reports() {
       <Tabs value={cur} onChange={(v) => nav('/reports/' + v)} keepMounted={false}>
         <Tabs.List>{tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}</Tabs.List>
         <Tabs.Panel value="month-end" pt="md"><MonthEnd /></Tabs.Panel>
+        <Tabs.Panel value="cashflow" pt="md"><CashFlow /></Tabs.Panel>
+        <Tabs.Panel value="pnl" pt="md"><ProfitLoss /></Tabs.Panel>
+        <Tabs.Panel value="water" pt="md"><Litres /></Tabs.Panel>
         <Tabs.Panel value="branches" pt="md"><Branches /></Tabs.Panel>
         <Tabs.Panel value="areas" pt="md"><Areas /></Tabs.Panel>
         <Tabs.Panel value="balances" pt="md"><Balances /></Tabs.Panel>
@@ -135,7 +143,7 @@ function Branches() {
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {(data?.rows ?? []).map((b: any) => (
           <Card key={b.id}>
-            <Group justify="space-between" mb="xs"><Text fw={700}>{b.name}</Text>{b.isMaster && <StatusBadge color="gray">Owner only</StatusBadge>}</Group>
+            <Group justify="space-between" mb="xs"><Text fw={700}>{b.name}</Text>{b.isMaster && <StatusBadge color="gray">Master</StatusBadge>}</Group>
             <SimpleGrid cols={3} spacing="xs" mb="sm">
               <div><Text size="xs" c="dimmed">Revenue</Text><Text fw={600}>{pkr(b.revenue)}</Text></div>
               <div><Text size="xs" c="dimmed">Expenses</Text><Text fw={600}>{pkr(b.expenses)}</Text></div>

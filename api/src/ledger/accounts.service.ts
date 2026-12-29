@@ -36,7 +36,7 @@ export class AccountsService {
 
   /** Cash held by a person (rider, branch rep, admin, owner). */
   ensureCashAccount(user: { id: string; name: string; branchId?: string | null }, db: Db = this.prisma) {
-    return db.account.upsert({ where: { code: 'cash:' + user.id }, update: { name: 'Cash with ' + user.name }, create: { code: 'cash:' + user.id, name: 'Cash with ' + user.name, type: 'ASSET', userId: user.id, branchId: user.branchId ?? null } });
+    return db.account.upsert({ where: { code: 'cash:' + user.id }, update: { name: 'Cash with ' + user.name, branchId: user.branchId }, create: { code: 'cash:' + user.id, name: 'Cash with ' + user.name, type: 'ASSET', userId: user.id, branchId: user.branchId ?? null } });
   }
 
   /** A customer's water account (positive = customer owes) and deposit account (credit = deposit paid, refundable). */

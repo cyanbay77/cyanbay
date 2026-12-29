@@ -11,7 +11,6 @@ const people = (n: number) => `${num(n)} customer${n === 1 ? '' : 's'}`;
 export default function Dashboard() {
   const { me } = useAuth();
   const nav = useNavigate();
-  const owner = me!.role === 'OWNER';
   const { data: d } = useQuery({ queryKey: ['dashboard'], queryFn: () => api('/dashboard'), refetchInterval: 60_000 });
   const { data: f } = useQuery({ queryKey: ['dashboard', 'figures'], queryFn: () => api('/dashboard/figures'), refetchInterval: 60_000, enabled: me!.role !== 'ACCOUNTANT' });
   if (!d) return null;
@@ -27,8 +26,8 @@ export default function Dashboard() {
         <Stat label="Store orders pending" value={d.storeOrders} color={d.storeOrders ? 'orange' : undefined} sub={d.storeOrders ? 'To be delivered' : 'None waiting'} link="Open store orders" to="/store" />
         <Stat label="Cash in transit" value={f ? pkr(f.cashInTransit.amount) : '…'} sub={f && `${f.cashInTransit.count} handover${f.cashInTransit.count === 1 ? '' : 's'} not accepted yet`} link="Open handovers" to="/handovers" />
         <Stat label="Overdue handovers" value={f?.overdue ?? '…'} color={f?.overdue ? 'red' : undefined} sub="Waiting for more than 24 hours" link="Open handovers" to="/handovers" />
-        <Stat label="Today's sales" value={f ? pkr(f.sales.amount) : '…'} sub={f && `${f.sales.count} sale${f.sales.count === 1 ? '' : 's'} · ${num(f.sales.litres)} L`} link="Open litres sold" to="/litres" />
-        {owner && <Stat label="Month to date profit" value={f ? 'PKR ' + signed(f.month.profit) : '…'} color={f?.month.profit < 0 ? 'red' : undefined} sub={f && `${monthLabel(f.month.month)} · sales ${pkr(f.month.sales)} · expenses ${pkr(f.month.expenses)}`} link="Open profit & loss" to="/profit-loss" />}
+        <Stat label="Today's sales" value={f ? pkr(f.sales.amount) : '…'} sub={f && `${f.sales.count} sale${f.sales.count === 1 ? '' : 's'} · ${num(f.sales.litres)} L`} link="Open litres sold" to="/reports/water" />
+        <Stat label="Month to date profit" value={f ? 'PKR ' + signed(f.month.profit) : '…'} color={f?.month.profit < 0 ? 'red' : undefined} sub={f && `${monthLabel(f.month.month)} · sales ${pkr(f.month.sales)} · expenses ${pkr(f.month.expenses)}`} link="Open profit & loss" to="/reports/pnl" />
         <Stat label="Owed by customers" value={f ? pkr(f.owed.water.amount + f.owed.deposit.amount) : '…'} sub={f && <><div>Water {pkr(f.owed.water.amount)} · {people(f.owed.water.customers)}</div><div>Deposit due {pkr(f.owed.deposit.amount)} · {people(f.owed.deposit.customers)}</div></>} link="Open customer balances" to="/reports/balances" />
         <Stat label="Advances held" value={f ? pkr(f.advances.water.amount + f.advances.deposit.amount) : '…'} sub={f && <><div>Water advance {pkr(f.advances.water.amount)} · {people(f.advances.water.customers)}</div><div>Deposit refundable {pkr(f.advances.deposit.amount)} · {people(f.advances.deposit.customers)}</div></>} />
         <Stat label="Today's stops" value={`${d.today.delivered} / ${d.today.stops}`} sub={`${d.today.pending} pending · ${d.today.notDelivered} not delivered`} />

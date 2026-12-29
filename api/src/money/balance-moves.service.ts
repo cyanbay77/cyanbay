@@ -1,3 +1,4 @@
+import { mayActOn } from '../common/access';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
@@ -43,6 +44,7 @@ export class BalanceMovesService {
     const c = await this.prisma.customer.findUnique({ where: { id: d.customerId } });
     if (!c) throw new NotFoundException('Customer not found.');
     const owner = actor.role === 'OWNER';
+    await mayActOn(this.prisma, actor, c.id);
     const date = owner && d.postingDate ? d.postingDate : todayPk();
     if (!isIsoDate(date)) throw new BadRequestException('Pick the posting date.');
     const base = { type: 'balMove', postingDate: date, customerId: c.id, amount: d.amount, note: d.reason.trim(), data: { dir: d.dir, requestedBy: actor.name } };
@@ -55,11 +57,11 @@ export class BalanceMovesService {
   }
 
   async pending(actor: Actor) {
-    const rows = await this.prisma.transaction.findMany({ where: { type: 'balMove', status: 'PENDING', ...(actor.role === 'OWNER' ? {} : { createdById: actor.id }) }, orderBy: { createdAt: 'asc' } });
+    const rows = await this.prisma.transaction.findMany({ where: { type: 'balMove', status: 'PENDING' }, orderBy: { createdAt: 'asc' } });
     const out = [];
     for (const t of rows) {
       const c = await this.prisma.customer.findUniqueOrThrow({ where: { id: t.customerId! } });
-      out.push({ ...this.view(t), customer: { id: c.id, number: c.number, name: c.name, phone: c.phone }, preview: await this.preview(c.id, (t.data as any).dir, t.amount!) });
+      out.push({ ...this.view(t), mine: t.createdById === actor.id, customer: { id: c.id, number: c.number, name: c.name, phone: c.phone }, preview: await this.preview(c.id, (t.data as any).dir, t.amount!) });
     }
     return out;
   }

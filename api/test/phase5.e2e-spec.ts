@@ -44,7 +44,7 @@ describe('Phase 5: reports', () => {
   });
   afterAll(async () => app && app.close());
 
-  it('water sold: bottles, litres and revenue by channel and branch; admin never sees the Master branch', async () => {
+  it('water sold: bottles, litres and revenue by channel and branch; admin sees the same', async () => {
     const w = (await http.get(`/reports/water?from=${today}&to=${today}`).set(auth(tok.owner)).expect(200)).body;
     expect(w.total).toMatchObject({ r19: 4, openL: 10, litres: 86, revenue: 650 });
     expect(w.channels.find((c: any) => c.channel === 'Delivery')).toMatchObject({ r19: 4, revenue: 600 });
@@ -52,8 +52,9 @@ describe('Phase 5: reports', () => {
     expect(w.branches.find((b: any) => b.branchId === 'MC').litres).toBe(86);
     expect(w.branches.map((b: any) => b.branchId)).toContain('MB');
     const wa = (await http.get(`/reports/water?from=${today}&to=${today}`).set(auth(tok.admin)).expect(200)).body;
-    expect(wa.branches.map((b: any) => b.branchId)).toEqual(['MC']);
-    await http.get('/reports/pnl?from=' + month + '&to=' + month).set(auth(tok.admin)).expect(403);
+    expect(wa.branches).toEqual(w.branches);
+    await http.get('/reports/pnl?from=' + month + '&to=' + month).set(auth(tok.admin)).expect(200);
+    await http.get('/reports/pnl?from=' + month + '&to=' + month).set(auth(tok.rider)).expect(403);
   });
 
   it('meter check: litres on the meter vs litres sold, flagged above the allowed loss', async () => {

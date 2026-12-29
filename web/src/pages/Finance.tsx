@@ -3,7 +3,7 @@ import { Group, Stack, Text, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { amount, lastDay, monthLabel, prevMonth, thisMonth } from '../format';
-import { Card, Csv, Page, TreeRow, TreeTable } from '../components/ui';
+import { Bar, Card, Csv, TreeRow, TreeTable } from '../components/ui';
 
 const total = (vs: number[]) => vs.reduce((s, v) => s + v, 0);
 const cells = (vs: number[], sum = true) => [...[...vs].reverse(), ...(sum ? [total(vs)] : [])].map((v, i) => <Text key={i} span inherit c={v < 0 ? 'red.7' : undefined}>{amount(v)}</Text>); // latest month first
@@ -25,14 +25,14 @@ export function ProfitLoss() {
     ];
   }, [data, to]);
   return (
-    <Page title="Profit & loss" actions={data && <Csv name={`profit-and-loss-to-${to}`} rows={() => [
+    <Stack>
+      <Bar><Group><Months to={to} setTo={setTo} /></Group>{data && <Csv name={`profit-and-loss-to-${to}`} rows={() => [
       ...data.revenue.map((r: any) => ({ Section: 'Sales', Line: r.name, ...csvCells(data.months, r.values) })), { Section: 'Sales', Line: 'Total sales', ...csvCells(data.months, data.totals.revenue) },
       ...data.expenses.map((r: any) => ({ Section: 'Expenses', Line: r.name, ...csvCells(data.months, r.values) })), { Section: 'Expenses', Line: 'Total expenses', ...csvCells(data.months, data.totals.expenses) },
-      { Section: '', Line: 'Net profit', ...csvCells(data.months, data.totals.net) }]} />}>
-      <Group><Months to={to} setTo={setTo} /></Group>
+      { Section: '', Line: 'Net profit', ...csvCells(data.months, data.totals.net) }]} />}</Bar>
       {data && <Card><TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['sales', 'expenses']} /></Card>}
       <Text size="xs" c="dimmed">By posting date. Sales count when water is delivered or sold, not when cash comes in. Deposits are held for the customer, so they are not sales. Press an account to open its ledger.</Text>
-    </Page>
+    </Stack>
   );
 }
 
@@ -60,11 +60,11 @@ export function CashFlow() {
   };
   const ties = data?.months.every((_: string, i: number) => data.opening[i] + data.net[i] === data.closing[i]);
   return (
-    <Page title="Cash flow" actions={data && <Csv name={`cash-flow-to-${to}`} rows={lines} />}>
-      <Group><Months to={to} setTo={setTo} /></Group>
+    <Stack>
+      <Bar><Group><Months to={to} setTo={setTo} /></Group>{data && <Csv name={`cash-flow-to-${to}`} rows={lines} />}</Bar>
       {data && <Card><Stack gap="xs"><TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['in', 'out']} />
         <Text size="sm" c={ties ? 'teal.8' : 'red.7'}>{ties ? '✓ Opening + net cash flow = closing in every month.' : 'Opening + net cash flow does not equal closing. Check Setup › Data.'}</Text></Stack></Card>}
       <Text size="xs" c="dimmed">All cash with people, JazzCash and bank together, by posting date. Handovers and transfers between them cancel out. Cash sent and not accepted yet is still counted with the sender.</Text>
-    </Page>
+    </Stack>
   );
 }
