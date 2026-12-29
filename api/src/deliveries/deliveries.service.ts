@@ -316,6 +316,18 @@ export class DeliveriesService {
     return { id: v.id, reason };
   }
 
+  // -------------------------------------------------------------- location
+
+  /** The rider's app reports where he is while signed in. Blocking location does not stop deliveries. */
+  async setLocation(actor: Actor, d: { status: 'ON' | 'BLOCKED' | 'UNAVAILABLE' | 'OFF'; lat?: number; lng?: number; accuracy?: number }) {
+    if (d.status === 'ON' && (d.lat == null || d.lng == null)) throw new BadRequestException('The location is missing.');
+    const before = await this.prisma.staffLocation.findUnique({ where: { userId: actor.id } });
+    const data = { status: d.status, ...(d.status === 'ON' ? { lat: d.lat, lng: d.lng, accuracy: d.accuracy != null ? Math.round(d.accuracy) : null } : {}) };
+    await this.prisma.staffLocation.upsert({ where: { userId: actor.id }, update: data, create: { userId: actor.id, ...data } });
+    if (d.status === 'BLOCKED' && before?.status !== 'BLOCKED') await this.audit.log(actor, 'Location blocked', `${actor.name} blocked location in the rider app`);
+    return { status: d.status };
+  }
+
   // -------------------------------------------------------------- route
 
   /** Today's stops for a rider: customers whose area delivers today, plus off-day bookings for today. */

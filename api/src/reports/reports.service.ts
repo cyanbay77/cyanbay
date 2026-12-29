@@ -535,6 +535,25 @@ export class ReportsService {
     const staff = (await this.prisma.staffLocation.findMany({ where: { status: { not: 'OFF' }, user: { active: true, role: 'BRANCH_REP' } }, include: { user: { include: { branch: true } } } }))
       .filter((l) => a.role === 'OWNER' || !l.user.branch?.isMaster)
       .map((l) => ({ id: l.userId, name: l.user.name, phone: l.user.phone, branch: l.user.branch?.name ?? null, status: l.status, lat: l.lat != null ? Number(l.lat) : null, lng: l.lng != null ? Number(l.lng) : null, at: l.updatedAt }));
-    return { date, pins, staff, unpinned, withoutPin: cs.filter((c) => c.pinLat == null).length };
+    const live = date === todayPk();
+    const riders = [];
+    for (const u of await this.prisma.user.findMany({ where: { active: true, role: 'RIDER' }, include: { location: true, ridesAreas: true, branch: true }, orderBy: { name: 'asc' } })) {
+      if (a.role !== 'OWNER' && u.branch?.isMaster) continue;
+      if (q.area && !u.ridesAreas.some((x) => x.id === q.area)) continue;
+      const loc = u.location && u.location.status !== 'OFF' ? u.location : null;
+      let pending = 0, next: { id: string; name: string; number: string; lat: number; lng: number } | null = null;
+      if (live) {
+        const left = (await this.deliveries.route(a, date, u.id)).stops.filter((s: any) => s.status === 'pending');
+        pending = left.length;
+        const n: any = left.find((s: any) => s.customer.pin);
+        if (n) next = { id: n.customer.id, name: n.customer.name, number: n.customer.number, lat: n.customer.pin.lat, lng: n.customer.pin.lng };
+      }
+      riders.push({
+        id: u.id, name: u.name, phone: u.phone, areas: u.ridesAreas.map((x) => x.name),
+        status: loc?.status ?? 'OFF', lat: loc?.lat != null ? Number(loc.lat) : null, lng: loc?.lng != null ? Number(loc.lng) : null, at: loc?.updatedAt ?? null,
+        pending, next,
+      });
+    }
+    return { date, pins, staff, riders, unpinned, withoutPin: cs.filter((c) => c.pinLat == null).length };
   }
 }

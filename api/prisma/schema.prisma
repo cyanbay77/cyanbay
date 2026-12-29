@@ -572,9 +572,9 @@ model StockMove {
   @@map("stock_moves")
 }
 
-// ------------------------------------------------------------------ where the branch rep is while signed in
+// ------------------------------------------------------------------ where the branch rep or rider is while signed in
 
-// the latest position only; BLOCKED stops the rep's entries until he allows location again
+// the latest position only; BLOCKED stops the rep's entries until he allows location again. Riders can still record deliveries.
 model StaffLocation {
   userId    String   @id @map("user_id") @db.Uuid
   status    String // ON | BLOCKED | UNAVAILABLE (no https or no GPS) | OFF (signed out)

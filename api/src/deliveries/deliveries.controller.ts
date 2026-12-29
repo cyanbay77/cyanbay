@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CurrentActor, Roles } from '../common/decorators';
 import { Actor } from '../common/auth.types';
@@ -21,6 +21,12 @@ class EntryDto {
 }
 class VisitDto { @IsString() customerId: string; @IsIn(['not-home', 'not-needed', 'credit-limit', 'other']) code: string; @IsOptional() @IsString() reason?: string; @IsOptional() @IsString() offDayBookingId?: string; @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string; }
 class AllocateDto { @IsString() customerId: string; }
+class LocationDto {
+  @IsIn(['ON', 'BLOCKED', 'UNAVAILABLE', 'OFF']) status: 'ON' | 'BLOCKED' | 'UNAVAILABLE' | 'OFF';
+  @IsOptional() @IsNumber() @Min(-90) @Max(90) lat?: number;
+  @IsOptional() @IsNumber() @Min(-180) @Max(180) lng?: number;
+  @IsOptional() @IsNumber() @Min(0) accuracy?: number;
+}
 class CorrectDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[];
   @IsInt() @Min(0) empties19: number;
@@ -37,6 +43,10 @@ export class DeliveriesController {
   /** Today's stops: pending first, then delivered in delivery-time order. Owner/admin can pass riderId. */
   @Get('rider/route') @Roles('RIDER', 'ADMIN', 'OWNER')
   route(@CurrentActor() a: Actor, @Query('date') date?: string, @Query('riderId') riderId?: string) { return this.deliveries.route(a, date, riderId); }
+
+  /** The rider's phone reports where he is while signed in, so the owner and admin can follow him on the map. */
+  @Post('rider/location') @Roles('RIDER')
+  location(@CurrentActor() a: Actor, @Body() d: LocationDto) { return this.deliveries.setLocation(a, d); }
 
   @Get('rider/summary') @Roles('RIDER', 'ADMIN', 'OWNER')
   summary(@CurrentActor() a: Actor) { return this.deliveries.summary(a); }

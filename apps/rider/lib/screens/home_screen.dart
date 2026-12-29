@@ -6,6 +6,7 @@ import '../config.dart';
 import '../data/outbox.dart';
 import '../data/providers.dart';
 import '../format.dart';
+import '../location.dart';
 import '../widgets/common.dart';
 import 'handover_screen.dart';
 import 'login_screen.dart';
@@ -49,6 +50,7 @@ class HomeScreen extends ConsumerWidget {
             onPressed: () async {
               if (Outbox.i.items.isNotEmpty) { toast(context, 'Some entries are not sent yet. Get signal and wait for them first.'); return; }
               if (!await confirm(context, 'Sign out?', 'You will need your password to sign in again.', ok: 'Sign out')) return;
+              await RiderLocation.i.stop();
               await Api.i.post('/auth/logout', {'refreshToken': Session.refreshToken}).catchError((_) => null);
               await Session.clear();
               if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
@@ -78,6 +80,22 @@ class HomeScreen extends ConsumerWidget {
             builder: (_, __) => Outbox.i.others == 0
                 ? const SizedBox.shrink()
                 : Card(child: ListTile(leading: const Icon(Icons.person_outline), title: Text('${Outbox.i.others} unsent from another rider'), subtitle: const Text('They are sent when that rider signs in on this phone'))),
+          ),
+          ListenableBuilder(
+            listenable: RiderLocation.i,
+            builder: (_, __) {
+              final s = RiderLocation.i.state;
+              if (s == 'on' || s == 'checking' || s == 'off') return const SizedBox.shrink();
+              return Card(
+                color: s == 'blocked' ? const Color(0xFFFDECEC) : const Color(0xFFFFF4E5),
+                child: ListTile(
+                  leading: Icon(s == 'blocked' ? Icons.location_off : Icons.location_disabled),
+                  title: Text(s == 'blocked' ? 'Location is blocked' : 'Location is not available'),
+                  subtitle: const Text('The office cannot see where you are. Deliveries still work. Tap to try again.'),
+                  onTap: RiderLocation.i.start,
+                ),
+              );
+            },
           ),
           summary.when(
             data: (s) => Card(
