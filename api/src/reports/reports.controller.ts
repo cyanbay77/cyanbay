@@ -11,16 +11,16 @@ class SegmentDto {
   @IsOptional() @IsInt() heavyPerMonth?: number; @IsOptional() @IsInt() regularPerMonth?: number; @IsOptional() @IsInt() dropPct?: number;
 }
 
-/** Reports (by posting date, Pakistan dates). P&L, cash flow and month-end are owner-only; the admin's reports leave out the Master branch. */
+/** Reports (by posting date, Pakistan dates). The owner and the admin read all of them. */
 @ApiTags('reports') @ApiBearerAuth()
 @Controller('reports')
 export class ReportsController {
   constructor(private reports: ReportsService) {}
 
-  @Get('pnl') @Roles('OWNER') pnl(@Query('from') from: string, @Query('to') to: string) { return this.reports.pnl(from, to); }
-  @Get('cashflow') @Roles('OWNER') cashflow(@Query('to') to?: string) { return this.reports.cashflow(to); }
-  @Get('month-end') @Roles('OWNER') monthEnd(@Query('month') m?: string) { return this.reports.monthEnd(m); }
-  @Get('trial-balance') @Roles('OWNER') tb(@Query('asOf') d: string) { return this.reports.trialBalance(d); }
+  @Get('pnl') @Roles('OWNER', 'ADMIN') pnl(@Query('from') from: string, @Query('to') to: string) { return this.reports.pnl(from, to); }
+  @Get('cashflow') @Roles('OWNER', 'ADMIN') cashflow(@Query('to') to?: string) { return this.reports.cashflow(to); }
+  @Get('month-end') @Roles('OWNER', 'ADMIN') monthEnd(@Query('month') m?: string) { return this.reports.monthEnd(m); }
+  @Get('trial-balance') @Roles('OWNER', 'ADMIN') tb(@Query('asOf') d: string) { return this.reports.trialBalance(d); }
 
   @Get('water') @Roles('OWNER', 'ADMIN') water(@CurrentActor() a: Actor, @Query() q: { from?: string; to?: string; group?: string; branch?: string }) { return this.reports.water(a, q); }
   @Get('branches') @Roles('OWNER', 'ADMIN') branches(@CurrentActor() a: Actor, @Query() q: { from?: string; to?: string }) { return this.reports.branches(a, q); }

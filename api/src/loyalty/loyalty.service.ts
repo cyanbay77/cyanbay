@@ -1,3 +1,4 @@
+import { noteCodes } from '../setup/products';
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
@@ -56,7 +57,7 @@ export class LoyaltyService implements OnModuleInit, OnModuleDestroy {
     const data = { per19: d.per19, points, signupPts, signupAfter, setById: actor.id };
     await this.prisma.$transaction(async (db) => {
       await db.loyaltyRule.upsert({ where: { effectiveFrom: toDbDate(d.effectiveFrom) }, update: data, create: { effectiveFrom: toDbDate(d.effectiveFrom), ...data } });
-      await this.audit.log(actor, 'Loyalty points set', `From ${d.effectiveFrom} · ${d.per19} per 19L${Object.entries(points).map(([k, v]) => ` · ${v} per ${k}`).join('')}${signupPts ? ` · sign-up ${signupPts} after ${signupAfter} bottles` : ''}`, null, data, db);
+      await this.audit.log(actor, 'Loyalty points set', `From ${d.effectiveFrom} · ${d.per19} per 19L${Object.entries(points).map(([k, v]) => ` · ${v} per ${products.find((p) => p.id === k)?.code ?? k}`).join('')}${signupPts ? ` · sign-up ${signupPts} after ${signupAfter} bottles` : ''}`, null, data, db);
     });
     return this.rules();
   }
@@ -106,6 +107,12 @@ export class LoyaltyService implements OnModuleInit, OnModuleDestroy {
     const by = new Map<string, Entry[]>();
     for (const r of rows) (by.get(r.customerId) ?? by.set(r.customerId, []).get(r.customerId)!).push(r);
     return new Map([...by].map(([id, r]) => [id, this.walkEntries(r, asOf).available]));
+  }
+
+  /** The points history as shown, with today's product codes. */
+  async history(customerId: string) {
+    const w = await this.walk(customerId), shown = await noteCodes(this.prisma);
+    return { ...w, lines: w.lines.map((l) => (l.kind === 'earn' ? { ...l, note: shown(l.note, 'earn') } : l)) };
   }
 
   /** Walks the entries: batches, oldest spent first, expired at their date. */

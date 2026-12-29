@@ -141,8 +141,8 @@ describe('Phase 3: management back office', () => {
     expect(d.body.jazz).toBe(400);
     expect(d.body.approvals.total).toBeGreaterThanOrEqual(0);
     const da = await http.get('/dashboard').set(auth(tok.admin)).expect(200);
-    expect(da.body.jazz).toBeUndefined(); // the admin does not see JazzCash and bank
-    expect(da.body.cash.find((x: any) => x.role === 'OWNER')).toBeUndefined();
+    expect(da.body.jazz).toBe(400); // the admin sees JazzCash and bank too
+    expect(da.body.cash.find((x: any) => x.role === 'OWNER')).toBeDefined();
     const dc = await http.get('/dashboard').set(auth(tok.acct)).expect(200);
     expect(Object.keys(dc.body).sort()).toEqual(['bank', 'handovers', 'jazz', 'paymentNotices']);
   });

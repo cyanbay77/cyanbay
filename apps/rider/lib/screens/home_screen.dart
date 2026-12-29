@@ -7,6 +7,7 @@ import '../config.dart';
 import '../data/outbox.dart';
 import '../data/providers.dart';
 import '../format.dart';
+import '../location.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/line_icon.dart';
@@ -45,6 +46,7 @@ class HomeScreen extends ConsumerWidget {
     Future<void> signOut() async {
       if (Outbox.i.items.isNotEmpty) { toast(context, 'Some entries are not sent yet. Get signal and wait for them first.'); return; }
       if (!await confirm(context, 'Sign out?', 'You will need your password to sign in again.', ok: 'Sign out', danger: true)) return;
+      await RiderLocation.i.stop();
       await Api.i.post('/auth/logout', {'refreshToken': Session.refreshToken}).catchError((_) => null);
       await Session.clear();
       if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
@@ -83,6 +85,26 @@ class HomeScreen extends ConsumerWidget {
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _InfoCard(icon: Icons.person_outline, title: '${Outbox.i.others} unsent from another rider', text: 'They are sent when that rider signs in on this phone'),
                       ),
+              ),
+              ListenableBuilder(
+                listenable: RiderLocation.i,
+                builder: (_, __) {
+                  final s = RiderLocation.i.state;
+                  if (s == 'on' || s == 'checking' || s == 'off') return const SizedBox.shrink();
+                  final blocked = s == 'blocked';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _InfoCard(
+                      icon: blocked ? Icons.location_off : Icons.location_disabled,
+                      title: blocked ? 'Location is blocked' : 'Location is not available',
+                      text: 'The office cannot see where you are. Deliveries still work. Tap to try again.',
+                      ink: blocked ? CB.redInk : CB.amberInk,
+                      background: blocked ? CB.redBg : CB.amberBg,
+                      border: blocked ? CB.redLine : CB.amberLine,
+                      onTap: RiderLocation.i.start,
+                    ),
+                  );
+                },
               ),
               const Text('Quick actions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
               gap,

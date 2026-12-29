@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../api/session.dart';
 import '../config.dart';
 import '../data/outbox.dart';
+import '../location.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'home_screen.dart';
@@ -30,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     await Session.save(access: data['accessToken'], refresh: data['refreshToken'], name: user['name'], id: user['id']);
     Outbox.i.flush(); // send what waited for this rider
+    RiderLocation.i.start();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
   }

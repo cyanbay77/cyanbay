@@ -35,7 +35,7 @@ NestJS + Prisma 7 (PostgreSQL adapter) + PostgreSQL. See the main README for set
 
 ## Roles
 
-`OWNER`, `ADMIN`, `ACCOUNTANT`, `BRANCH_REP`, `RIDER` (staff) and customers (customer app). Each endpoint declares who may call it; the Master branch is visible to the owner only.
+`OWNER`, `ADMIN`, `ACCOUNTANT`, `BRANCH_REP`, `RIDER` (staff) and customers (customer app). Each endpoint declares who may call it; the owner and the admin can read everything, including the Master branch, while only the owner edits setup and customers.
 
 ## Which close locks which entry
 

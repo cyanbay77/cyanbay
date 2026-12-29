@@ -81,7 +81,7 @@ describe('Phase 6: branch rep', () => {
     expect(await stock('MB', 'B19')).toMatchObject({ qty: 40, inTransit: 0 });
     expect(await stock('MC', 'B19')).toMatchObject({ qty: 10, free: 10 });
     const seen = (await get('admin', '/stock')).places.map((p: any) => p.holder);
-    expect(seen).not.toContain('MB'); expect(seen).toContain('ADM');
+    expect(seen).toContain('MB'); expect(seen).toContain('ADM');
     await http.get('/stock/B2/ledger').set(auth('rep')).expect(403);
   });
 

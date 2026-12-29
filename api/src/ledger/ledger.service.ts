@@ -1,6 +1,7 @@
+import { noteCodes } from '../setup/products';
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { lockFor, money } from '../common/lock';
 import { AuditService } from '../audit/audit.service';
@@ -15,18 +16,13 @@ const GROUPS: Record<string, string> = { OWNER: 'Owner', ADMIN: 'Admin', BRANCH_
 export class LedgerService {
   constructor(private prisma: PrismaService, private accounts: AccountsService, private posting: PostingService, private audit: AuditService) {}
 
-  /** Who may read which ledger: owner everything; admin not the Master branch; accountant JazzCash and bank; others their own cash. */
+  /** Who may read which ledger: owner and admin everything; accountant JazzCash and bank; others their own cash. */
   async canRead(actor: Actor, code: string): Promise<boolean> {
     if (actor.kind === 'customer') return code === 'ar:' + actor.id || code === 'dep:' + actor.id;
-    if (actor.role === 'OWNER') return true;
-    const acc = await this.prisma.account.findUnique({ where: { code }, include: { user: true } });
+    if (canViewAll(actor)) return true;
+    const acc = await this.prisma.account.findUnique({ where: { code } });
     if (!acc) return false;
     if (actor.role === 'ACCOUNTANT') return code === 'jazz' || code === 'bank';
-    if (actor.role === 'ADMIN') {
-      if (acc.branchId) { const b = await this.prisma.branch.findUnique({ where: { id: acc.branchId } }); if (b?.isMaster) return false; }
-      if (acc.user?.role === 'OWNER') return false;
-      return !['jazz', 'bank', 'equity'].includes(code) && !code.startsWith('rev:') && !code.startsWith('exp:');
-    }
     return code === 'cash:' + actor.id; // branch rep, rider
   }
 
@@ -56,10 +52,11 @@ export class LedgerService {
       return { counterparty: text || (t.type === 'counterSale' || t.type === 'bottleSale' ? 'Walk-in customer' : ''), customerId: c?.id ?? null, internal: INTERNAL.includes(t.type) };
     };
     const transit = staff && acc.userId ? (await this.prisma.handover.aggregate({ where: { fromUserId: acc.userId, kind: 'CASH', status: 'OPEN' }, _sum: { amount: true } }))._sum.amount ?? 0 : 0;
+    const shown = await noteCodes(this.prisma);
     let run = opening;
     const rows = lines.map((l) => {
       run += l.debit - l.credit;
-      return { id: l.transactionId, ref: l.transaction.ref, type: l.transaction.type, postingDate: fromDbDate(l.postingDate), createdAt: l.transaction.createdAt, by: l.transaction.createdBy, note: l.transaction.note, debit: l.debit, credit: l.credit, balance: run, ...(staff ? other(l) : {}) };
+      return { id: l.transactionId, ref: l.transaction.ref, type: l.transaction.type, postingDate: fromDbDate(l.postingDate), createdAt: l.transaction.createdAt, by: l.transaction.createdBy, note: shown(l.transaction.note, l.transaction.type), debit: l.debit, credit: l.credit, balance: run, ...(staff ? other(l) : {}) };
     });
     return { account: { code: acc.code, name: acc.name, type: acc.type }, from: from ?? null, to: to ?? null, opening, closing: run, ...(staff ? { transit } : {}), rows: rows.reverse() };
   }
@@ -71,7 +68,7 @@ export class LedgerService {
         LEFT JOIN users u ON u.id = a.user_id LEFT JOIN branches br ON br.id = u.branch_id
       WHERE a.active AND b.code NOT LIKE 'ar:%' AND b.code NOT LIKE 'dep:%' ORDER BY b.code`;
     const out = [];
-    for (const r of rows) if (actor.role === 'OWNER' || (await this.canRead(actor, r.code))) out.push({ code: r.code, name: r.name, type: r.type, balance: Number(r.balance), branch: r.branch,
+    for (const r of rows) if (canViewAll(actor) || (await this.canRead(actor, r.code))) out.push({ code: r.code, name: r.name, type: r.type, balance: Number(r.balance), branch: r.branch,
       group: GROUPS[r.role ?? ''] ?? (['jazz', 'bank'].includes(r.code) ? 'Accounts' : r.code.startsWith('rev:') ? 'Sales and income' : r.code.startsWith('exp:') ? 'Expenses' : 'Other') });
     return out;
   }
