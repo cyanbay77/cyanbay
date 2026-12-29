@@ -68,6 +68,20 @@ describe('Phase 2: deliveries, bottles, deposits, handovers', () => {
     expect(s.depositDue).toBe(1000);
   });
 
+  it('rider location: the owner and admin see him on the map, with the next stop', async () => {
+    await http.post('/rider/location').set(auth(tok.rider)).send({ status: 'ON' }).expect(400);
+    await http.post('/rider/location').set(auth(tok.owner)).send({ status: 'ON', lat: 24.86, lng: 67.01 }).expect(403);
+    await http.patch('/customers/' + id.cust).set(auth(tok.owner)).send({ pinLat: 24.861, pinLng: 67.011 }).expect(200);
+    await http.post('/rider/location').set(auth(tok.rider)).send({ status: 'ON', lat: 24.86, lng: 67.01, accuracy: 8.2 }).expect(201);
+    const m = (await http.get('/reports/map').set(auth(tok.owner)).expect(200)).body;
+    const r = m.riders.find((x: any) => x.id === id.rider);
+    expect(r).toMatchObject({ name: 'Rider Two', status: 'ON', lat: 24.86, lng: 67.01 });
+    expect(r.next).toMatchObject({ id: id.cust, lat: 24.861, lng: 67.011 });
+    expect((await http.get('/reports/map').set(auth(tok.admin)).expect(200)).body.riders.find((x: any) => x.id === id.rider).status).toBe('ON');
+    await http.post('/rider/location').set(auth(tok.rider)).send({ status: 'OFF' }).expect(201);
+    expect((await http.get('/reports/map').set(auth(tok.owner)).expect(200)).body.riders.find((x: any) => x.id === id.rider)).toMatchObject({ status: 'OFF', lat: null, lng: null });
+  });
+
   it('delivery: bill, then cash split water bill → deposit → advance', async () => {
     // 2 × 19L at 150 = 300; 1 empty back → 1 more bottle left; deposit needed 2 × 1000 = 2000; cash 1000
     const r = await http.post('/deliveries').set(auth(tok.rider)).send({ clientId: 'ph-1', customerId: id.cust, items: [{ productId: 'R19', qty: 2 }], empties19: 1, cash: 1000 }).expect(201);

@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { dateLabel, num, pkr, signed, timeLabel, todayPk } from '../format';
-import { Card, Page, R, StatusBadge, Th, confirmAction, fail, ok } from '../components/ui';
+import { Actions, Card, Page, R, StatusBadge, Th, confirmAction, fail, ok } from '../components/ui';
 
 const REASONS = [{ value: 'not-home', label: 'Customer not at home' }, { value: 'not-needed', label: 'Customer did not need water today' }, { value: 'other', label: 'Other (write the reason)' }];
 
@@ -34,43 +34,43 @@ export default function DayClose() {
   const last = (x: any) => (x ? `${dateLabel(x.date)}, closed ${dateLabel(x.at)} ${timeLabel(x.at)}` : 'No day closed yet');
   const when = date === today ? 'Today' : dateLabel(date);
   return (
-    <Page title="Day close" actions={<Group align="flex-end"><TextInput type="date" label="Day" value={date} max={today} onChange={(e) => setParams(e.currentTarget.value && e.currentTarget.value !== today ? { date: e.currentTarget.value } : {}, { replace: true })} />{owner && <Button variant="default" component={Link} to="/audit">Audit trail</Button>}</Group>}>
+    <Page title="Day close" actions={<Group justify="flex-end" align="flex-end"><TextInput type="date" label="Day" value={date} max={today} onChange={(e) => setParams(e.currentTarget.value && e.currentTarget.value !== today ? { date: e.currentTarget.value } : {}, { replace: true })} />{!accountant && <Button variant="outline" component={Link} to="/audit">Audit trail</Button>}</Group>}>
       <Card><Group justify="space-between" align="flex-start">
-        <div><Text fw={700}>{me!.name}</Text><Text size="sm" c="dimmed">Last day closed: {last(d.last)}</Text>{d.mine?.reopenReason && !d.mine.closed && <Text size="sm" c="orange.8">Reopened by the owner: {d.mine.reopenReason}</Text>}</div>
+        <div><Text className="cb-stat-value">{me!.name}</Text><Text size="sm" c="dimmed">Last day closed: {last(d.last)}</Text>{d.mine?.reopenReason && !d.mine.closed && <Text size="sm" c="orange.8">Reopened by the owner: {d.mine.reopenReason}</Text>}</div>
         <Stack gap={4} align="flex-end"><Text size="sm">{when}</Text>{d.mine?.closed ? <StatusBadge color="green">Closed {timeLabel(d.mine.closedAt)}</StatusBadge> : <StatusBadge color="orange">Open</StatusBadge>}</Stack>
       </Group></Card>
 
       {d.others.length > 0 && <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>{d.others.map((r: any) => <Card key={r.role} p="sm">
-        <Group justify="space-between" align="flex-start" wrap="nowrap"><div><Text fw={600} size="sm">{r.name.replace(/ rep .*?(\(|$)/, ' rep $1')}</Text><Text size="sm">{r.who || 'Nobody yet'}</Text></div>
+        <Group justify="space-between" align="flex-start" wrap="nowrap"><div><Text fw={600} size="xs" c="gray.8">{r.name.replace(/ rep .*?(\(|$)/, ' rep $1')}</Text><Text size="sm" fw={600}>{r.who || 'Nobody yet'}</Text></div>
           {r.closed ? <StatusBadge color="green">Closed {timeLabel(r.closedAt)}</StatusBadge> : r.reopenedAt ? <StatusBadge color="orange">Reopened</StatusBadge> : <StatusBadge color="gray">Open</StatusBadge>}</Group>
         <Text size="xs" c="dimmed">Last day closed: {last(r.last)}</Text>
         {r.reopenedAt && !r.closed && <Text size="xs" c="orange.8">{r.reopenReason}</Text>}
         {r.counts && <CountNotes c={r.counts} />}
-        {owner && r.closed && <Button mt="xs" size="compact-sm" variant="light" color="red" onClick={() => reopen(r.role, r.who || r.name)}>Reopen</Button>}
+        {owner && r.closed && <Actions mt="xs"><Button size="compact-sm" variant="light" color="red" onClick={() => reopen(r.role, r.who || r.name)}>Reopen</Button></Actions>}
       </Card>)}</SimpleGrid>}
 
       {!d.mine?.closed && d.undelivered.length > 0 && <Card>
-        <Text fw={600}>Not delivered {date === today ? 'today' : 'that day'} · {d.undelivered.length}</Text>
+        <Text fz={15} fw={600}>Not delivered {date === today ? 'today' : 'that day'} · {d.undelivered.length}</Text>
         <Text size="xs" c="dimmed" mb="sm">Choose why for each. Customers who were not at home or did not need water get a message when you close the day.</Text>
-        <Stack gap="sm">{d.undelivered.map((s: any) => <Undelivered key={s.customer.id} s={s} date={date} done={refresh} />)}</Stack>
+        <div className="cb-list">{d.undelivered.map((s: any) => <Undelivered key={s.customer.id} s={s} date={date} done={refresh} />)}</div>
       </Card>}
-      {d.explained.length > 0 && <Card><Text fw={600} mb="xs">Explained {date === today ? 'today' : 'that day'} · {d.explained.length}</Text>{d.explained.map((s: any) => <Text key={s.customer.id} size="sm">{s.customer.name} · {s.customer.number}: <Text span c="dimmed">{s.reason}</Text></Text>)}</Card>}
+      {d.explained.length > 0 && <Card><Text fz={15} fw={600} mb="xs">Explained {date === today ? 'today' : 'that day'} · {d.explained.length}</Text><div className="cb-list">{d.explained.map((s: any) => <Text key={s.customer.id} size="sm">{s.customer.name} · {s.customer.number}: <b>{s.reason}</b></Text>)}</div></Card>}
 
-      {d.checks.length > 0 && <Card><Text fw={600} mb="xs">Checklist</Text><Table verticalSpacing={6}><Table.Tbody>{d.checks.map((c: any) => <Table.Tr key={c.key}><Table.Td w={36}><Text span fw={700} c={c.ok ? 'teal.8' : 'red.7'} aria-label={c.ok ? 'Done' : 'To do'}>{c.ok ? '✓' : '✕'}</Text></Table.Td><Table.Td>{c.label}</Table.Td><Table.Td><Text size="sm" c={c.ok ? 'dimmed' : 'red.7'}>{c.state}</Text></Table.Td></Table.Tr>)}</Table.Tbody></Table></Card>}
+      {d.checks.length > 0 && <Card><Text fz={15} fw={600} mb="xs">Checklist</Text><Table><Table.Tbody>{d.checks.map((c: any) => <Table.Tr key={c.key}><Table.Td pl={0} fz={14}>{c.label}</Table.Td><Table.Td ta="right" pr={0}><StatusBadge color={c.ok ? 'green' : 'red'}><span aria-label={c.ok ? 'Done' : 'To do'}>{c.ok ? '✓' : '✕'}</span> {c.state}</StatusBadge></Table.Td></Table.Tr>)}</Table.Tbody></Table></Card>}
 
-      {d.mine?.closed ? <Card>
-        <Text fw={600}>{when === 'Today' ? 'Today is closed' : `${when} is closed`}</Text><Text size="sm" c="dimmed">Your entries for this day are locked.{owner ? '' : ' Ask the owner if something has to be changed.'}</Text>{d.mine.counts && <CountNotes c={d.mine.counts} />}
-        {owner && <Button mt="sm" variant="light" color="red" onClick={() => reopen('owner', 'my day')}>Reopen my day</Button>}
-      </Card> : <Card>
+      {d.mine?.closed ? <Alert color="green">
+        <Text fz={15} fw={600}>{when === 'Today' ? 'Today is closed' : `${when} is closed`}</Text><Text size="sm">Your entries for this day are locked.{owner ? '' : ' Ask the owner if something has to be changed.'}</Text>{d.mine.counts && <CountNotes c={d.mine.counts} />}
+        {owner && <Actions mt="sm"><Button variant="default" onClick={() => reopen('owner', 'my day')}>Reopen my day</Button></Actions>}
+      </Alert> : <Card>
         {d.counts.length > 0 ? <>
-          <Text fw={600} mb="xs">{accountant ? 'Match the accounts' : 'Count what you hold'}</Text>
+          <Text fz={15} fw={600} mb="xs">{accountant ? 'Match the accounts' : 'Count what you hold'}</Text>
           <Table maw={760}><Table.Thead><Table.Tr><Th>{accountant ? 'Account' : 'Item'}</Th><Th right>{accountant ? 'As per the books' : 'Expected'}</Th><Th right>{accountant ? 'As per the statement' : 'Counted'}</Th><Th right>Difference</Th></Table.Tr></Table.Thead><Table.Tbody>
-            {d.counts.map((c: any) => { const v = val(c), x = v == null ? null : v - c.expected; return <Table.Tr key={c.key}><Table.Td>{c.name}</Table.Td><R>{show(c, c.expected)}</R><Table.Td w={190}><NumberInput aria-label={c.name + (accountant ? ' as per the statement' : ' counted')} min={0} allowDecimal={false} thousandSeparator="," value={counted[c.key] ?? ''} onChange={(n) => setCounted({ ...counted, [c.key]: n === '' ? '' : Number(n) })} /></Table.Td><R b={!!x} c={x == null ? 'dimmed' : x ? 'red.7' : 'teal.8'}>{x == null ? '–' : x ? signed(x) : 'OK'}</R></Table.Tr>; })}
+            {d.counts.map((c: any) => { const v = val(c), x = v == null ? null : v - c.expected; return <Table.Tr key={c.key}><Table.Td>{c.name}</Table.Td><R>{show(c, c.expected)}</R><Table.Td w={190}><NumberInput aria-label={c.name + (accountant ? ' as per the statement' : ' counted')} min={0} allowDecimal={false} thousandSeparator="," value={counted[c.key] ?? ''} onChange={(n) => setCounted({ ...counted, [c.key]: n === '' ? '' : Number(n) })} /></Table.Td><R b={!!x} c={x == null ? 'dimmed' : x ? 'red.7' : 'green'}>{x == null ? '–' : x ? signed(x) : 'OK'}</R></Table.Tr>; })}
           </Table.Tbody></Table>
           <Text size="xs" c="dimmed" mt="xs">{accountant ? 'JazzCash and bank must match their statements before you can close.' : 'Without what you already sent and is not accepted yet. A cash difference is posted as an adjustment; a bottle difference is recorded for the owner to correct in Stock.'}</Text>
         </> : <Text size="sm" c="dimmed">This day is over, so cash and bottles can no longer be counted for it. Closing locks its entries.</Text>}
         {todo.length > 0 && <Alert color="orange" mt="sm">Still to do: {todo.join('; ')}.</Alert>}
-        <Button mt="md" disabled={todo.length > 0} onClick={close}>Close day and lock my entries</Button>
+        <Actions mt="md"><Button className="cb-big" disabled={todo.length > 0} onClick={close}>Close day and lock my entries</Button></Actions>
       </Card>}
     </Page>
   );
@@ -92,10 +92,10 @@ function Undelivered({ s, date, done }: { s: any; date: string; done: () => void
   const [text, setText] = useState('');
   return (
     <Group align="flex-end" wrap="wrap">
-      <div style={{ minWidth: 240 }}><Text fw={600} size="sm">{s.customer.name} · {s.customer.number}</Text><Text size="xs" c="dimmed">{s.kind === 'offday' ? 'Off-day booking' : 'Planned delivery'} · {s.customer.area}</Text></div>
+      <div style={{ flex: '1 1 240px' }}><Text fw={600} size="sm">{s.customer.name} · {s.customer.number}</Text><Group gap={6} mt={3}><StatusBadge color={s.kind === 'offday' ? 'grape' : 'blue'}>{s.kind === 'offday' ? 'Off-day booking' : 'Planned delivery'}</StatusBadge><Text size="xs" c="dimmed">{s.customer.area}</Text></Group></div>
       <Select placeholder="Reason not delivered" aria-label={'Reason for ' + s.customer.name} w={270} data={REASONS} value={code} onChange={setCode} />
       {code === 'other' && <TextInput placeholder="Write the reason" aria-label="Write the reason" value={text} onChange={(e) => setText(e.currentTarget.value)} />}
-      <Button variant="default" disabled={!code || (code === 'other' && text.trim().length < 3)} onClick={async () => { try { await post('/visits', { customerId: s.customer.id, code, reason: code === 'other' ? text : undefined, offDayBookingId: s.offDay?.id, date }); ok('Saved.'); done(); } catch (e) { fail(e); } }}>Save</Button>
+      <Button ml="auto" color="green" disabled={!code || (code === 'other' && text.trim().length < 3)} onClick={async () => { try { await post('/visits', { customerId: s.customer.id, code, reason: code === 'other' ? text : undefined, offDayBookingId: s.offDay?.id, date }); ok('Saved.'); done(); } catch (e) { fail(e); } }}>Save</Button>
     </Group>
   );
 }

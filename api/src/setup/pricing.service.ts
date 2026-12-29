@@ -41,10 +41,10 @@ export class PricingService {
     return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, Math.max(0, v - (off[k] ?? 0))])) as Record<string, number>;
   }
 
-  /** Bottles and caps at the counter: the customer's own prices; walk-ins pay the baseline of the branch's first service area. */
+  /** Bottles and caps at the counter: the customer's own prices; walk-ins pay the baseline of the branch's oldest service area. */
   async goodsPrices(branchId: string, customerId: string | null, date = todayPk(), db: Db = this.prisma) {
     if (customerId) return this.customerPrices(customerId, date, db);
-    const area = await db.serviceArea.findFirst({ where: { branchId, active: true }, orderBy: { id: 'asc' } }) ?? await db.serviceArea.findFirst({ where: { active: true }, orderBy: { id: 'asc' } });
+    const area = await db.serviceArea.findFirst({ where: { branchId, active: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }) ?? await db.serviceArea.findFirst({ where: { active: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     return area ? this.areaPrices(area.id, date, db) : {};
   }
 

@@ -5,10 +5,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { addDays, dateLabel, dayLabel, depositText, lastDay, monthLabel, num, pkr, prevMonth, signed, thisMonth, todayPk } from '../format';
-import { Bar, Card, Csv, CustomerLink, DataTable, Empty, Page, R, Stat, StatusBadge, Th, fail, ok } from '../components/ui';
+import { Actions, Bar, Card, Csv, CustomerLink, DataTable, Empty, Page, R, Stat, StatusBadge, Th, fail, ok } from '../components/ui';
+import { CashFlow, ProfitLoss } from './Finance';
+import Litres from './Litres';
 
 const TABS = [
-  { value: 'month-end', label: 'Month-end', owner: true },
+  { value: 'month-end', label: 'Month-end' },
+  { value: 'cashflow', label: 'Cash flow' },
+  { value: 'pnl', label: 'Profit & loss' },
+  { value: 'water', label: 'Litres sold' },
   { value: 'branches', label: 'Branches' },
   { value: 'areas', label: 'Service areas' },
   { value: 'balances', label: 'Customer balances' },
@@ -17,11 +22,11 @@ const TABS = [
   { value: 'deactivated', label: 'Deactivated customers' },
 ];
 
-/** Reports by posting date (Pakistan dates). Month-end: owner only; profit and loss, cash flow and litres sold have their own pages. The admin never sees the Master branch. */
+/** Reports by posting date (Pakistan dates). */
 export default function Reports() {
   const { me } = useAuth();
   const owner = me!.role === 'OWNER';
-  const tabs = TABS.filter((t) => owner || !t.owner);
+  const tabs = TABS;
   const { tab } = useParams();
   const nav = useNavigate();
   const cur = tabs.find((t) => t.value === tab)?.value ?? tabs[0].value;
@@ -30,6 +35,9 @@ export default function Reports() {
       <Tabs value={cur} onChange={(v) => nav('/reports/' + v)} keepMounted={false}>
         <Tabs.List>{tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}</Tabs.List>
         <Tabs.Panel value="month-end" pt="md"><MonthEnd /></Tabs.Panel>
+        <Tabs.Panel value="cashflow" pt="md"><CashFlow /></Tabs.Panel>
+        <Tabs.Panel value="pnl" pt="md"><ProfitLoss /></Tabs.Panel>
+        <Tabs.Panel value="water" pt="md"><Litres /></Tabs.Panel>
         <Tabs.Panel value="branches" pt="md"><Branches /></Tabs.Panel>
         <Tabs.Panel value="areas" pt="md"><Areas /></Tabs.Panel>
         <Tabs.Panel value="balances" pt="md"><Balances /></Tabs.Panel>
@@ -81,15 +89,15 @@ function MonthEnd() {
         <Alert color={data.ready ? 'teal' : 'orange'} title={data.ready ? `${monthLabel(month)} is ready to report` : `${monthLabel(month)} is not ready yet`}>
           {data.ready ? 'Every day with entries is closed and nothing is waiting. Figures below are final unless the owner reopens a day.' : 'Clear the items marked "Must clear" so the month\'s figures stop changing.'}
         </Alert>
-        <Card p="xs">
-          <Table verticalSpacing={6}>
+        <Card flush>
+          <Table>
             <Table.Tbody>
               {data.checks.map((c: any) => (
                 <Table.Tr key={c.key}>
-                  <Table.Td w={48} ta="center"><Text fw={700} c={c.count ? (c.blocking ? 'red.7' : 'yellow.8') : 'teal.7'}>{c.count ? c.count : '✓'}</Text></Table.Td>
+                  <Table.Td w={48} ta="center"><Text fw={700} c={c.count ? (c.blocking ? 'red.7' : 'yellow.8') : 'green'}>{c.count ? c.count : '✓'}</Text></Table.Td>
                   <Table.Td><Text size="sm">{c.label}</Text>{c.detail && c.count > 0 && <Text size="xs" c="dimmed">{c.detail}</Text>}</Table.Td>
                   <Table.Td><Text size="xs" c="dimmed">{c.blocking ? 'Must clear' : 'For information'}</Text></Table.Td>
-                  <Table.Td ta="right">{c.link && c.count > 0 && <Button component={Link} to={c.link} size="xs" variant="subtle">Open</Button>}{c.key === 'closes' && c.count > 0 && <Button component={Link} to="/day-close" size="xs" variant="subtle">Open</Button>}</Table.Td>
+                  <Table.Td ta="right">{c.link && c.count > 0 && <Button component={Link} to={c.link} size="xs" variant="outline">Open</Button>}{c.key === 'closes' && c.count > 0 && <Button component={Link} to="/day-close" size="xs" variant="outline">Open</Button>}</Table.Td>
                 </Table.Tr>))}
             </Table.Tbody>
           </Table>
@@ -98,15 +106,15 @@ function MonthEnd() {
         <SimpleGrid cols={{ base: 1, sm: 3 }}>
           <Stat label="Revenue" value={pkr(data.pnl.totals.revenueTotal)} />
           <Stat label="Expenses" value={pkr(data.pnl.totals.expensesTotal)} />
-          <Stat label={data.pnl.totals.netTotal < 0 ? 'Net loss' : 'Net profit'} value={pkr(data.pnl.totals.netTotal)} color={data.pnl.totals.netTotal < 0 ? 'red' : 'teal'} />
+          <Stat label={data.pnl.totals.netTotal < 0 ? 'Net loss' : 'Net profit'} value={pkr(data.pnl.totals.netTotal)} color={data.pnl.totals.netTotal < 0 ? 'red' : 'green'} />
         </SimpleGrid>
-        <Card>
-          <Group justify="space-between" mb="xs"><Text fw={600}>Trial balance at {dateLabel(data.end)}</Text><StatusBadge color={data.trialBalance.balanced ? 'teal' : 'red'}>{data.trialBalance.balanced ? 'Balanced' : 'Not balanced'}</StatusBadge></Group>
-          <ScrollArea><Table striped verticalSpacing={4} miw={520}>
+        <Card flush>
+          <Group className="cb-card-head" justify="space-between"><Text fw={600} fz={15}>Trial balance at {dateLabel(data.end)}</Text><StatusBadge color={data.trialBalance.balanced ? 'teal' : 'red'}>{data.trialBalance.balanced ? 'Balanced' : 'Not balanced'}</StatusBadge></Group>
+          <ScrollArea><Table verticalSpacing={4} miw={520}>
             <Table.Thead><Table.Tr><Table.Th>Account</Table.Th><Table.Th>Type</Table.Th><Table.Th ta="right">Debit</Table.Th><Table.Th ta="right">Credit</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
               {data.trialBalance.lines.map((l: any) => <Table.Tr key={l.code}><Table.Td>{l.name}</Table.Td><Table.Td><Text size="xs" c="dimmed">{l.type.toLowerCase()}</Text></Table.Td><R>{l.debit ? num(l.debit) : ''}</R><R>{l.credit ? num(l.credit) : ''}</R></Table.Tr>)}
-              <Table.Tr><Table.Td fw={700}>Total</Table.Td><Table.Td /><R b>{num(data.trialBalance.debit)}</R><R b>{num(data.trialBalance.credit)}</R></Table.Tr>
+              <Table.Tr className="cb-total"><Table.Td fw={700}>Total</Table.Td><Table.Td /><R b>{num(data.trialBalance.debit)}</R><R b>{num(data.trialBalance.credit)}</R></Table.Tr>
             </Table.Tbody>
           </Table></ScrollArea>
         </Card>
@@ -117,7 +125,7 @@ function MonthEnd() {
 
 function Figures({ rows }: { rows: { label: string; r19: number; r13: number; openL: number; litres: number; revenue: number }[] }) {
   return (
-    <ScrollArea><Table striped verticalSpacing={4} miw={520}>
+    <ScrollArea><Table verticalSpacing={4} miw={520}>
       <Table.Thead><Table.Tr><Table.Th></Table.Th><Table.Th ta="right">19L</Table.Th><Table.Th ta="right">13L</Table.Th><Table.Th ta="right">Open (L)</Table.Th><Table.Th ta="right">Litres</Table.Th><Table.Th ta="right">Revenue</Table.Th></Table.Tr></Table.Thead>
       <Table.Tbody>{rows.map((r) => <Table.Tr key={r.label}><Table.Td>{r.label}</Table.Td><R>{num(r.r19)}</R><R>{num(r.r13)}</R><R>{num(r.openL)}</R><R>{num(r.litres)}</R><R>{num(r.revenue)}</R></Table.Tr>)}</Table.Tbody>
     </Table></ScrollArea>
@@ -135,14 +143,14 @@ function Branches() {
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {(data?.rows ?? []).map((b: any) => (
           <Card key={b.id}>
-            <Group justify="space-between" mb="xs"><Text fw={700}>{b.name}</Text>{b.isMaster && <StatusBadge color="gray">Owner only</StatusBadge>}</Group>
+            <Group justify="space-between" mb="xs"><Text fw={700}>{b.name}</Text>{b.isMaster && <StatusBadge color="gray">Master</StatusBadge>}</Group>
             <SimpleGrid cols={3} spacing="xs" mb="sm">
-              <div><Text size="xs" c="dimmed">Revenue</Text><Text fw={600}>{pkr(b.revenue)}</Text></div>
-              <div><Text size="xs" c="dimmed">Expenses</Text><Text fw={600}>{pkr(b.expenses)}</Text></div>
-              <div><Text size="xs" c="dimmed">Litres</Text><Text fw={600}>{num(b.litres)} L</Text></div>
-              <div><Text size="xs" c="dimmed">Cash held now</Text><Text fw={600}>{pkr(b.cashNow)}</Text></div>
-              <div><Text size="xs" c="dimmed">Active customers</Text><Text fw={600}>{num(b.customers)}</Text></div>
-              <div><Text size="xs" c="dimmed">Bottles with customers</Text><Text fw={600}>{num(b.bottlesWithCustomers)}</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Revenue</Text><Text fw={600}>{pkr(b.revenue)}</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Expenses</Text><Text fw={600}>{pkr(b.expenses)}</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Litres</Text><Text fw={600}>{num(b.litres)} L</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Cash held now</Text><Text fw={600}>{pkr(b.cashNow)}</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Active customers</Text><Text fw={600}>{num(b.customers)}</Text></div>
+              <div className="cb-soft"><Text size="xs" c="dimmed">Bottles with customers</Text><Text fw={600}>{num(b.bottlesWithCustomers)}</Text></div>
             </SimpleGrid>
             <Figures rows={b.channels.filter((c: any) => c.litres || c.revenue).map((c: any) => ({ ...c, label: c.channel }))} />
           </Card>))}
@@ -170,7 +178,7 @@ function Areas() {
   return (
     <Stack>
       <Bar>{picker}{data && <Csv name={`service-areas-${from}-to-${to}`} rows={() => data.rows.map((a: any) => ({ Area: a.name, Branch: a.branch, Rider: a.rider ?? '', Days: a.days, Customers: a.customers, New: a.newCustomers, '19L sold': a.r19, '13L sold': a.r13, Litres: a.litres, Revenue: a.revenue, 'Not delivered': a.notDelivered, 'Bottles with customers': a.bottlesWithCustomers, 'Water owed': a.owed, Advances: a.advances, 'Deposit due': a.depositDue }))} />}</Bar>
-      <Card><DataTable data={data?.rows ?? []} columns={cols} search={false} /></Card>
+      <DataTable data={data?.rows ?? []} columns={cols} search={false} />
       <Text size="xs" c="dimmed">Sales, litres and not-delivered visits are for the period; customers, bottles and balances are as of now.</Text>
     </Stack>
   );
@@ -188,9 +196,9 @@ function Balances() {
   const t = data?.totals;
   const cols = [
     { header: 'Customer', accessorKey: 'name', cell: (c: any) => <><Text size="sm" fw={600}>{c.row.original.name} · {c.row.original.number}</Text><Text size="xs" c="dimmed">{c.row.original.phone} · {c.row.original.area ?? 'no area'}{c.row.original.status !== 'ACTIVE' ? ' · ' + c.row.original.status.toLowerCase().replace('_', ' ') : ''}</Text></> },
-    { header: 'Water bill', accessorKey: 'water', cell: (c: any) => <Text size="sm" c={c.getValue() > 0 ? 'red.7' : c.getValue() < 0 ? 'teal.7' : undefined}>{c.getValue() > 0 ? num(c.getValue()) : c.getValue() < 0 ? 'Advance ' + num(-c.getValue()) : '–'}</Text> },
+    { header: 'Water bill', accessorKey: 'water', cell: (c: any) => <Text size="sm" c={c.getValue() > 0 ? 'red.7' : c.getValue() < 0 ? 'green' : undefined}>{c.getValue() > 0 ? num(c.getValue()) : c.getValue() < 0 ? 'Advance ' + num(-c.getValue()) : '–'}</Text> },
     { header: 'Bottles', accessorKey: 'bottles' },
-    { header: 'Deposit due', accessorKey: 'depositDue', cell: (c: any) => <Text size="sm" c={c.getValue() > 0 ? 'red.7' : c.getValue() < 0 ? 'teal.7' : undefined}>{c.getValue() > 0 ? num(c.getValue()) : c.getValue() < 0 ? 'Refundable ' + num(-c.getValue()) : '–'}</Text> },
+    { header: 'Deposit due', accessorKey: 'depositDue', cell: (c: any) => <Text size="sm" c={c.getValue() > 0 ? 'red.7' : c.getValue() < 0 ? 'green' : undefined}>{c.getValue() > 0 ? num(c.getValue()) : c.getValue() < 0 ? 'Refundable ' + num(-c.getValue()) : '–'}</Text> },
     { header: 'Total to pay', accessorKey: 'totalToPay', cell: (c: any) => <Text size="sm" fw={600}>{num(c.getValue())}</Text> },
     { header: 'Credit limit', accessorKey: 'creditLimit', cell: (c: any) => <>{num(c.getValue())}{c.row.original.overLimit && <Badge ml={6} size="xs" color="red" variant="light">Over</Badge>}</> },
     { header: 'Last payment', accessorKey: 'lastPayment', cell: (c: any) => c.getValue() ? <>{dateLabel(c.getValue())}<Text size="xs" c={c.row.original.daysSincePayment > 30 ? 'red.7' : 'dimmed'}>{c.row.original.daysSincePayment} days ago</Text></> : <Text size="xs" c="dimmed">Never</Text> },
@@ -208,7 +216,7 @@ function Balances() {
           <SegmentedControl value={show} onChange={setShow} data={[{ value: 'owing', label: 'Owing' }, { value: 'over', label: 'Over limit' }, { value: 'credit', label: 'In credit' }, { value: 'all', label: 'All' }]} /></Group>
         <Csv name={`customer-balances-${todayPk()}`} rows={() => rows.map((r: any) => ({ Number: r.number, Name: r.name, Mobile: r.phone, Area: r.area ?? '', Status: r.status, 'Water bill (owed + / advance -)': r.water, Bottles: r.bottles, 'Deposit needed': r.depositNeeded, 'Deposit paid': r.depositPaid, 'Deposit due': r.depositDue, 'Total to pay': r.totalToPay, 'Credit limit': r.creditLimit, 'Over limit': r.overLimit ? 'Yes' : '', 'Last payment': r.lastPayment ?? '' }))} />
       </Bar>
-      <Card><DataTable data={rows} columns={cols} onRow={(r: any) => nav('/customers/' + r.id)} /></Card>
+      <DataTable data={rows} columns={cols} onRow={(r: any) => nav('/customers/' + r.id)} />
     </Stack>
   );
 }
@@ -237,18 +245,18 @@ function Segments({ owner }: { owner: boolean }) {
     <Stack>
       <SimpleGrid cols={{ base: 3, sm: 6 }}>
         {['New', 'Heavy', 'Regular', 'Occasional', 'Slipping', 'Lost'].map((s) => (
-          <Card key={s} p="sm"><div style={{ cursor: 'pointer' }} onClick={() => setSeg(seg === s ? null : s)}>
-            <Text size="sm" c={SEG_COLOR[s] + '.7'} fw={seg === s ? 700 : 500}>{s}</Text><Text fw={700} fz={22}>{num(data?.counts?.[s] ?? 0)}</Text>
-          </div></Card>))}
+          <button type="button" key={s} className="cb-card cb-stat cb-pick" data-pad="sm" aria-pressed={seg === s} onClick={() => setSeg(seg === s ? null : s)}>
+            <Text span size="sm" c={SEG_COLOR[s] + '.7'} fw={seg === s ? 700 : 600}>{s}</Text><span className="cb-stat-value">{num(data?.counts?.[s] ?? 0)}</span>
+          </button>))}
       </SimpleGrid>
       <Bar>
-        <Group><TextInput type="date" label="As of" value={asOf} max={todayPk()} onChange={(e) => setAsOf(e.currentTarget.value)} />{seg && <Button variant="subtle" mt={24} onClick={() => setSeg(null)}>Show all segments</Button>}</Group>
-        <Group>{owner && <Button variant="default" onClick={() => setEdit(!edit)}>{edit ? 'Close rules' : 'Segment rules'}</Button>}
+        <Group align="flex-end"><TextInput type="date" label="As of" value={asOf} max={todayPk()} onChange={(e) => setAsOf(e.currentTarget.value)} /></Group>
+        <Group justify="flex-end">{seg && <Button variant="default" onClick={() => setSeg(null)}>Show all segments</Button>}{owner && <Button variant="outline" onClick={() => setEdit(!edit)}>{edit ? 'Close rules' : 'Segment rules'}</Button>}
           <Csv name={`segments-${asOf}`} rows={() => rows.map((r: any) => ({ Number: r.number, Name: r.name, Mobile: r.phone, Area: r.area ?? '', Segment: r.segment, Why: r.why, 'Bottles a month': r.perMonth, 'Last 30 days': r.last30, 'Last purchase': r.lastPurchase ?? '', 'Customer since': r.opened }))} /></Group>
       </Bar>
       {edit && data && <SegmentRules current={data.settings} done={() => setEdit(false)} />}
       {!edit && data && <Text size="xs" c="dimmed">New: customer for under {data.settings.newDays} days · Lost: no purchase for {data.settings.lostDays}+ days · Slipping: no purchase for {data.settings.slippingDays}+ days, or the last 30 days under {data.settings.dropPct}% of their usual · Heavy: {data.settings.heavyPerMonth}+ bottles a month · Regular: {data.settings.regularPerMonth}+ · Occasional: fewer.</Text>}
-      <Card><DataTable data={rows} columns={cols} onRow={(r: any) => nav('/customers/' + r.id)} /></Card>
+      <DataTable data={rows} columns={cols} onRow={(r: any) => nav('/customers/' + r.id)} />
     </Stack>
   );
 }
@@ -268,7 +276,7 @@ function SegmentRules({ current, done }: { current: Record<string, number>; done
         {f('heavyPerMonth', 'Heavy: at least', 'a month')}
         {f('regularPerMonth', 'Regular: at least', 'a month')}
       </SimpleGrid>
-      <Group mt="md"><Button onClick={async () => { try { await api('/reports/segments/settings', { method: 'PUT', body: v }); ok('Segment rules saved.'); qc.invalidateQueries({ queryKey: ['segments'] }); done(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={done}>Back</Button></Group>
+      <Actions mt="md"><Button variant="default" onClick={done}>Back</Button><Button onClick={async () => { try { await api('/reports/segments/settings', { method: 'PUT', body: v }); ok('Segment rules saved.'); qc.invalidateQueries({ queryKey: ['segments'] }); done(); } catch (e) { fail(e); } }}>Save</Button></Actions>
     </Card>
   );
 }
@@ -283,14 +291,14 @@ function DeliveryPlan() {
   const areas: any[] = (data?.areas ?? []).filter((a: any) => !area || a.id === area), stops = areas.reduce((s, a) => s + a.stops.length, 0), bottles = areas.reduce((s, a) => s + a.stops.reduce((n: number, c: any) => n + (c.booked || c.usual || 0), 0), 0);
   return (
     <Stack>
-      <Group className="no-print" justify="space-between" align="flex-end">
+      <Group className="cb-bar no-print" justify="space-between" align="flex-end">
         <Group align="flex-end"><TextInput type="date" label="Delivery day" value={date} onChange={(e) => setDate(e.currentTarget.value)} /><Select label="Service area" placeholder="All" clearable w={220} value={area} onChange={setArea} data={(data?.areas ?? []).map((a: any) => ({ value: a.id, label: a.name }))} /></Group>
-        <Group><Csv name={`delivery-plan-${date}`} rows={() => areas.flatMap((a) => a.stops.map((c: any, i: number) => ({ Area: a.name, Rider: a.rider ?? '', '#': i + 1, Customer: c.name, Number: c.number, Address: c.address ?? '', Phone: c.phone, 'Usual 19L': c.usual ?? '', 'Booked 19L': c.booked ?? '', 'Due PKR': c.due })))} /><Button disabled={!stops} onClick={() => window.print()}>Print</Button></Group>
+        <Group justify="flex-end"><Csv name={`delivery-plan-${date}`} rows={() => areas.flatMap((a) => a.stops.map((c: any, i: number) => ({ Area: a.name, Rider: a.rider ?? '', '#': i + 1, Customer: c.name, Number: c.number, Address: c.address ?? '', Phone: c.phone, 'Usual 19L': c.usual ?? '', 'Booked 19L': c.booked ?? '', 'Due PKR': c.due })))} /><Button disabled={!stops} onClick={() => window.print()}>Print</Button></Group>
       </Group>
       <Text fw={600}>{date ? dayLabel(date) : ''} · {stops} stop{stops === 1 ? '' : 's'} · about {num(bottles)} bottles</Text>
-      {areas.map((a) => <Card key={a.id} p="sm"><div className="keep-together">
-        <Text fw={700}>{a.name} · {a.rider ? 'Rider ' + a.rider : 'No rider'}</Text><Text size="xs" c="dimmed" mb="xs">{a.branch ? a.branch + ' · ' : ''}{a.stops.length} stop{a.stops.length === 1 ? '' : 's'}</Text></div>
-        <ScrollArea><Table striped verticalSpacing={5} fz="sm" miw={680}>
+      {areas.map((a) => <Card key={a.id} flush><div className="cb-card-head keep-together">
+        <Text fw={700}>{a.name} · {a.rider ? 'Rider ' + a.rider : 'No rider'}</Text><Text size="xs" c="dimmed">{a.branch ? a.branch + ' · ' : ''}{a.stops.length} stop{a.stops.length === 1 ? '' : 's'}</Text></div>
+        <ScrollArea><Table miw={680}>
           <Table.Thead><Table.Tr><Th>#</Th><Th>Customer</Th><Th>Address</Th><Th>Phone</Th><Th right>Usual 19L</Th><Th right>Due (PKR)</Th></Table.Tr></Table.Thead>
           <Table.Tbody>{a.stops.map((c: any, i: number) => <Table.Tr key={c.id}><Table.Td>{i + 1}</Table.Td><Table.Td><CustomerLink c={c} /></Table.Td><Table.Td>{c.address || '–'}</Table.Td><Table.Td style={{ whiteSpace: 'nowrap' }}>{c.phone}</Table.Td><R>{c.usual || '–'}{c.booked ? <Text size="xs" c="orange.8">booked {c.booked}</Text> : null}</R><R>{c.due > 0 ? num(c.due) : '–'}</R></Table.Tr>)}</Table.Tbody>
         </Table></ScrollArea>

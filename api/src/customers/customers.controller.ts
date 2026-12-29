@@ -15,6 +15,8 @@ class CreateCustomerDto {
   @IsOptional() @IsString() idn?: string;
   @IsOptional() @IsBoolean() commercial?: boolean;
   @IsOptional() @IsUUID() salesPersonId?: string;
+  @IsOptional() @IsInt() @Min(0) creditLimit?: number;
+  @IsOptional() @IsInt() @Min(0) overpayLimit?: number;
 }
 class ApproveDto {
   @IsString() areaId: string;
@@ -28,6 +30,7 @@ class ApproveDto {
 class ReasonDto { @IsString() @MinLength(5) reason: string; }
 class OptReasonDto { @IsOptional() @IsString() reason?: string; }
 class UpdateCustomerDto {
+  @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() @MinLength(2) name?: string;
   @IsOptional() @IsString() address?: string;
   @IsOptional() @IsString() areaId?: string;

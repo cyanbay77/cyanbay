@@ -11,7 +11,7 @@ class ItemDto { @IsString() productId: string; @IsInt() @Min(0) qty: number; }
 class SaleDto { @IsOptional() @IsString() customerId?: string; @IsArray() @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[]; @IsInt() @Min(0) cash: number; @IsOptional() @IsString() clientId?: string; }
 class PaymentDto { @IsString() customerId: string; @IsInt() @Min(1) amount: number; @IsOptional() @IsString() clientId?: string; }
 class RentDto { @IsString() customerId: string; @IsInt() @Min(1) qty: number; @IsOptional() @IsInt() @Min(0) cash?: number; }
-class ReturnDto { @IsString() customerId: string; @IsInt() @Min(1) qty: number; }
+class ReturnDto { @IsString() customerId: string; @IsInt() @Min(1) qty: number; @IsOptional() @IsInt() @Min(0) cash?: number; @IsOptional() @IsString() clientId?: string; }
 class ExpenseDto { @IsInt() @Min(1) amount: number; @IsString() category: string; @IsString() note: string; @IsOptional() @IsString() clientId?: string; }
 class EditDto {
   @ValidateIf((d) => d.customerId != null) @IsString() customerId?: string | null; // null = walk-in
@@ -44,6 +44,8 @@ export class BranchController {
   @Post('payments') payment(@CurrentActor() a: Actor, @Body() d: PaymentDto) { return this.branch.payment(a, d); }
   @Post('rentals') rent(@CurrentActor() a: Actor, @Body() d: RentDto) { return this.branch.rentOut(a, d); }
   @Post('rental-returns') ret(@CurrentActor() a: Actor, @Body() d: ReturnDto) { return this.branch.rentalReturn(a, d); }
+  /** Cash given back to the customer from his refundable deposit (approved returns only). */
+  @Post('refunds') refund(@CurrentActor() a: Actor, @Body() d: PaymentDto) { return this.branch.refund(a, d); }
   @Post('expenses') expense(@CurrentActor() a: Actor, @Body() d: ExpenseDto) { return this.branch.expense(a, d); }
 
   @Get('entries') entries(@CurrentActor() a: Actor) { return this.branch.entries(a); }

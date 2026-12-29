@@ -7,6 +7,7 @@ import { Actor } from '../common/auth.types';
 import { todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { AccountsService, SYSTEM_ACCOUNTS } from '../ledger/accounts.service';
+import { BUILT_IN } from './products';
 import { DeliveriesService } from '../deliveries/deliveries.service';
 
 class NameDto { @IsString() @MinLength(2) name: string; }
@@ -23,7 +24,7 @@ export class SetupListsController {
   constructor(private prisma: PrismaService, private audit: AuditService, private accounts: AccountsService, private deliveries: DeliveriesService) {}
 
   // ---------------------------------------------------------------- expense categories
-  @Get('expense-categories') @Roles('OWNER')
+  @Get('expense-categories') @Roles('OWNER', 'ADMIN')
   async categories() {
     const rows = await this.prisma.$queryRaw<{ code: string; name: string; active: boolean; entries: bigint; month: bigint; total: bigint }[]>`
       SELECT a.code, a.name, a.active, COUNT(l.id) AS entries, COALESCE(SUM(l.debit - l.credit), 0)::bigint AS total,
@@ -118,13 +119,13 @@ export class SetupListsController {
     const sold = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM transactions WHERE data->'items' @> ${JSON.stringify([{ productId: id }])}::jsonb`;
     const rule = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM loyalty_rules WHERE jsonb_exists(points, ${id})`;
     if (Number(sold[0].n) || Number(rule[0].n) || Object.values(p._count).some(Boolean)) throw new BadRequestException(`${p.name} already has prices, stock, points or sales. Switch it off instead.`);
-    await this.prisma.$transaction(async (db) => { await db.product.delete({ where: { id } }); await this.audit.log(a, 'Product deleted', `${p.id} · ${p.name}`, null, {}, db); });
+    await this.prisma.$transaction(async (db) => { await db.product.delete({ where: { id } }); await this.audit.log(a, 'Product deleted', `${p.code} · ${p.name}`, null, {}, db); });
     return { id };
   }
 
   // ---------------------------------------------------------------- data
   /** What is stored, and whether anything is missing. */
-  @Get('data') @Roles('OWNER')
+  @Get('data') @Roles('OWNER', 'ADMIN')
   async data() {
     const [customers, active, transactions, staff, handovers, audit, first, unbalanced] = await Promise.all([
       this.prisma.customer.count(), this.prisma.customer.count({ where: { status: 'ACTIVE' } }), this.prisma.transaction.count(), this.prisma.user.count({ where: { active: true } }), this.prisma.handover.count(), this.prisma.auditLog.count(),
@@ -162,6 +163,3 @@ export class SetupListsController {
     return { repaired: n, ...(await this.data()) };
   }
 }
-
-/** Codes the app itself uses. */
-export const BUILT_IN = ['R19', 'R13', 'OPEN', 'OFF', 'DEP', 'B19', 'B13', 'CAP'];

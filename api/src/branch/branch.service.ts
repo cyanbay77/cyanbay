@@ -94,9 +94,9 @@ export class BranchService {
     return c;
   }
 
-  private checkMost(c: Customer, cash: number, due: number) {
-    const most = Math.max(0, due) + c.overpayLimit;
-    if (cash > most) throw new BadRequestException(`At most ${money(most)} can be taken: the bill plus ${money(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer's advance.`);
+  private checkMost(c: Customer, cash: number, due: number, deposit = 0) {
+    const most = Math.max(0, due) + Math.max(0, deposit) + c.overpayLimit;
+    if (cash > most) throw new BadRequestException(`At most ${money(most)} can be taken: ${deposit > 0 ? 'the water bill and bottle deposit' : 'the bill'} plus ${money(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer's advance.`);
   }
 
   /** The owner sees refused sales in the audit trail; a customer over his limit is told once a day. */
@@ -207,8 +207,9 @@ export class BranchService {
   private async planPayment(db: Db, actor: Actor, customerId: string, amount: number) {
     if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Enter the cash received in whole rupees.');
     const c = await this.customer(db, customerId), owed = await this.balance(db, 'ar:' + c.id);
-    this.checkMost(c, amount, owed);
-    const split = DeliveriesService.split(amount, owed, (await this.bottles.summary(c.id, db)).due);
+    const { due } = await this.bottles.summary(c.id, db);
+    this.checkMost(c, amount, owed, due);
+    const split = DeliveriesService.split(amount, owed, due);
     return { c, split, lines: this.cashLines(actor, c, amount, split), data: { split, channel: 'branch' }, note: 'Cash at the branch' };
   }
 
@@ -237,29 +238,65 @@ export class BranchService {
     const cash = d.cash ?? d.qty * rate;
     if (!Number.isInteger(cash) || cash < 0) throw new BadRequestException('Enter the deposit received.');
     return this.prisma.$transaction(async (db) => {
+      await lockFor(db, 'customer:' + c.id);
+      // more than the deposit due would become refundable without any bottle coming back
+      const most = Math.max(0, (await this.bottles.summary(c.id, db)).due + d.qty * rate);
+      if (cash > most) throw new BadRequestException(`At most ${money(most)} can be taken: the bottle deposit due.`);
       const { tx } = await this.posting.postWith(db, actor, { type: 'rental', postingDate: date, branchId, customerId: c.id, amount: cash, method: 'cash', note: `${d.qty} × 19L rented out`, data: { qty: d.qty, rate },
         lines: cash > 0 ? [{ account: 'cash:' + actor.id, debit: cash }, { account: 'dep:' + c.id, credit: cash }] : [], allowNoLines: true });
       await db.bottleMove.create({ data: { customerId: c.id, transactionId: tx.id, postingDate: toDbDate(date), kind: 'rental', qty: d.qty, createdById: actor.id } });
-      await this.notify.notify(c.id, 'rental', `${d.qty} × 19L bottle${d.qty > 1 ? 's' : ''} rented · deposit ${money(cash)} paid`, db);
+      await this.notify.notify(c.id, 'rental', `${d.qty} × 19L bottle${d.qty > 1 ? 's' : ''} rented · deposit ${money(d.qty * rate)}, paid ${money(cash)}`, db);
       await this.audit.log(actor, 'Bottles rented out', `${c.number} · ${c.name} · ${d.qty} × 19L · deposit PKR ${cash}`, null, {}, db);
       return { ref: tx.ref, depositNeeded: d.qty * rate, depositReceived: cash };
     });
   }
 
-  /** Rented bottles brought back to the branch: waits for owner/admin approval (bottles and deposit amount). No cash changes hands. */
-  async rentalReturn(actor: Actor, d: { customerId: string; qty: number }) {
+  /** Pays cash out of the rep's hand against the customer's deposit: never more than is refundable, i.e. released by approved returns. */
+  private async payRefund(db: Db, actor: Actor, c: Customer, amount: number, clientId?: string) {
+    if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Enter the cash given in whole rupees.');
+    await lockFor(db, 'cash:' + actor.id);
+    const refundable = Math.max(0, -(await this.bottles.summary(c.id, db)).due);
+    if (amount > refundable) throw new BadRequestException(refundable ? `Only ${money(refundable)} of ${c.name}'s deposit can be given back.` : `${c.name} has no approved deposit to give back. Cash can be given once the owner or admin approves the bottle return.`);
+    const { inHand } = await this.cashOf(actor, db);
+    if (amount > inHand) throw new BadRequestException(`You hold only ${money(Math.max(0, inHand))}. You can't give more than the cash with you.`);
+    const { tx } = await this.posting.postWith(db, actor, { type: 'refund', postingDate: todayPk(), branchId: this.branchOf(actor), customerId: c.id, amount, method: 'cash', clientId, note: 'Cash given at the branch', lines: [{ account: 'dep:' + c.id, debit: amount }, { account: 'cash:' + actor.id, credit: amount }] });
+    await this.notify.notify(c.id, 'payment', `Bottle deposit returned: ${money(amount)} cash at the branch`, db);
+    await this.audit.log(actor, 'Deposit refunded in cash', `${c.number} · ${c.name} · PKR ${amount}`, null, {}, db);
+    return tx;
+  }
+
+  /** Cash give: the refundable deposit paid back to the customer. */
+  async refund(actor: Actor, d: { customerId: string; amount: number; clientId?: string }) {
+    this.branchOf(actor);
+    await this.needLocation(actor);
+    return this.prisma.$transaction(async (db) => {
+      await lockFor(db, 'customer:' + d.customerId);
+      const dup = d.clientId ? await db.transaction.findUnique({ where: { clientId: d.clientId } }) : null;
+      if (dup) return { ref: dup.ref, duplicate: true };
+      return { ref: (await this.payRefund(db, actor, await this.customer(db, d.customerId), d.amount, d.clientId)).ref, duplicate: false };
+    });
+  }
+
+  /**
+   * Rented bottles brought back to the branch: waits for owner/admin approval (bottles and deposit amount). These bottles release nothing
+   * until then, so `cash` can only pay what earlier approved returns left refundable; it is an entry of its own.
+   */
+  async rentalReturn(actor: Actor, d: { customerId: string; qty: number; cash?: number; clientId?: string }) {
     const branchId = this.branchOf(actor), date = todayPk();
     await this.needLocation(actor);
     if (!Number.isInteger(d.qty) || d.qty < 1) throw new BadRequestException('Enter the number of bottles.');
     return this.prisma.$transaction(async (db) => {
       await lockFor(db, 'customer:' + d.customerId);
+      const dup = d.clientId ? await db.transaction.findUnique({ where: { clientId: d.clientId } }) : null;
+      if (dup) return { ref: dup.ref, refundRef: null, duplicate: true, message: 'Already saved.' };
       const c = await this.customer(db, d.customerId);
       const waiting = -((await db.bottleMove.aggregate({ where: { customerId: c.id, status: 'PENDING', kind: 'return' }, _sum: { qty: true } }))._sum.qty ?? 0);
       const has = Math.max(0, (await this.bottles.summary(c.id, db)).bottles - waiting);
       if (d.qty > has) throw new BadRequestException(`${c.name} has only ${has} × 19L bottles${waiting ? ` (${waiting} more wait for approval)` : ''}.`);
-      const { tx } = await this.posting.postWith(db, actor, { type: 'bottlesBack', postingDate: date, branchId, customerId: c.id, note: `${d.qty} × 19L received back at the branch`, data: { qty: d.qty }, lines: [], allowNoLines: true });
+      const { tx } = await this.posting.postWith(db, actor, { type: 'bottlesBack', postingDate: date, branchId, customerId: c.id, note: `${d.qty} × 19L received back at the branch`, clientId: d.clientId, data: { qty: d.qty }, lines: [], allowNoLines: true });
       await db.bottleMove.create({ data: { customerId: c.id, transactionId: tx.id, postingDate: toDbDate(date), kind: 'return', qty: -d.qty, status: 'PENDING', createdById: actor.id, note: 'Rented bottles returned at the branch' } });
-      return { ref: tx.ref, message: `${d.qty} × 19L received. Sent to the owner or admin to approve; the customer's bottles and deposit change once approved.` };
+      const paid = d.cash ? await this.payRefund(db, actor, c, d.cash) : null;
+      return { ref: tx.ref, refundRef: paid?.ref ?? null, duplicate: false, message: `${d.qty} × 19L received. Sent to the owner or admin to approve; the customer's bottles and deposit change once approved.` };
     });
   }
 

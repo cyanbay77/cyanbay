@@ -134,9 +134,9 @@ describe('Phase 7: management app', () => {
     expect(d.sales).toMatchObject({ amount: 450, count: 2, litres: 4 * 19 });
     expect(d.month).toMatchObject({ sales: 450, profit: 450 });
     const a = await get('admin', '/dashboard/figures');
-    expect(a.month).toBeNull();
-    expect(a.holders.map((h: any) => h.name)).not.toEqual(expect.arrayContaining(['owner']));
-    expect(a.holders.find((h: any) => h.code === 'jazz')).toBeUndefined();
+    expect(a.month).toEqual(d.month);
+    expect(a.holders).toEqual(d.holders);
+    expect(a.holders.find((h: any) => h.code === 'jazz')).toBeDefined();
     await get('rep', '/dashboard/figures', 403);
   });
 
@@ -150,11 +150,11 @@ describe('Phase 7: management app', () => {
     expect(await get('admin', '/notifications')).toMatchObject({ unread: 1, rows: [{ state: 'cancelled' }] });
   });
 
-  it('register: every entry with its effect on profit and cash; owner only', async () => {
+  it('register: every entry with its effect on profit and cash; owner and admin', async () => {
     const r = await get('owner', `/register?from=${today}&to=${today}`);
     expect(r.rows.find((x: any) => x.id === ids.sale)).toMatchObject({ amount: 450, pl: 450, cash: 700, internal: false, branch: 'Model Colony', customer: { id: ids.ali } });
     expect(r.rows.find((x: any) => x.type === 'handover')).toMatchObject({ pl: 0, cash: 0, internal: true });
-    await get('admin', '/register', 403);
+    await get('admin', '/register'); await get('acct', '/register', 403);
   });
 
   it('litres by day, area and product; an unallocated no-QR sale counts its litres but no revenue', async () => {
@@ -194,7 +194,7 @@ describe('Phase 7: management app', () => {
     expect(t.moneyOut.children[0]).toMatchObject({ label: 'Expenses', total: 100, children: [{ label: 'Fuel' }] });
     const cf = await get('owner', '/reports/cashflow');
     expect(cf.closing[11]).toBe(t.closing[11]);
-    await get('admin', '/reports/cash-tree', 403);
+    await get('admin', '/reports/cash-tree'); await get('acct', '/reports/cash-tree', 403);
   });
 
   it('customers table: filters, search by address, sorting, pages and the money owed', async () => {
@@ -293,6 +293,6 @@ describe('Phase 7: management app', () => {
     expect(d.checks.find((c: any) => c.key === 'balance').count).toBe(0);
     expect((await post('owner', '/setup/data/repair')).repaired).toBe(1);
     expect((await get('owner', '/setup/data')).checks.every((c: any) => !c.count)).toBe(true);
-    await get('admin', '/setup/data', 403);
+    await get('admin', '/setup/data'); await post('admin', '/setup/data/repair', {}, 403);
   });
 });

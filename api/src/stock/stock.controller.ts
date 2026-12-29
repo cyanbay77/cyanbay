@@ -14,7 +14,7 @@ class AdjustDto { @IsString() holder: string; @IsString() productId: string; @Is
 @Controller('stock')
 export class StockController {
   constructor(private stock: StockService) {}
-  /** Owner: everyone's; admin: all but the Master branch; branch rep: his branch. */
+  /** Owner and admin: everyone's; branch rep: his branch. */
   @Get() @Roles('OWNER', 'ADMIN', 'BRANCH_REP') summary(@CurrentActor() a: Actor) { return this.stock.summary(a); }
   @Get(':holder/ledger') @Roles('OWNER', 'ADMIN', 'BRANCH_REP') ledger(@CurrentActor() a: Actor, @Param('holder') h: string, @Query('from') from?: string, @Query('to') to?: string) { return this.stock.ledger(a, h, from, to); }
   @Post('purchases') @Roles('OWNER') buy(@CurrentActor() a: Actor, @Body() d: BuyDto) { return this.stock.purchase(a, d); }

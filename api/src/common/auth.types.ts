@@ -33,3 +33,6 @@ export function closeRoleFor(actor: Actor): string | null {
     default: return null; // riders have no close of their own
   }
 }
+
+/** The owner and the admin may read everything. Use for reading only: what each may change is decided elsewhere. */
+export const canViewAll = (a: Actor) => a.kind === 'staff' && (a.role === 'OWNER' || a.role === 'ADMIN');

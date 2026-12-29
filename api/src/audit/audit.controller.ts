@@ -7,7 +7,7 @@ import { AuditService } from './audit.service';
 @Controller('audit')
 export class AuditController {
   constructor(private audit: AuditService) {}
-  @Get() @Roles('OWNER')
+  @Get() @Roles('OWNER', 'ADMIN')
   list(@Query('from') from?: string, @Query('to') to?: string, @Query('take') take?: string) {
     return this.audit.list({ from, to, take: take ? Number(take) : undefined });
   }

@@ -1,3 +1,5 @@
+import { noteCodes } from '../setup/products';
+import { mayActOn } from '../common/access';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
@@ -67,6 +69,7 @@ export class DeliveriesService {
 
     const c = await this.prisma.customer.findUnique({ where: { id: input.customerId }, include: { area: true } });
     if (!c) throw new NotFoundException('Customer not found.');
+    await mayActOn(this.prisma, actor, c.id);
     if (c.status === 'PENDING' || c.status === 'REJECTED') throw new BadRequestException('This customer is not approved.');
     if (c.status === 'DEACTIVATED' && items.length) throw new BadRequestException('Deactivated customer: only payments and bottle returns are allowed.');
     if (!items.length && !empties && !cash) throw new BadRequestException('Enter the bottles given, the empties back or the cash received.');
@@ -91,7 +94,8 @@ export class DeliveriesService {
       if (booking && filled19 > 0) await db.offDayBooking.update({ where: { id: booking.id }, data: { status: 'DELIVERED', deliveryTxId: tx.id } });
       if (input.pin) await db.customer.update({ where: { id: c.id }, data: { pinLat: input.pin.lat, pinLng: input.pin.lng, pinSource: 'rider' } });
       // customer alerts: the delivery and the cash are two separate lines
-      if (items.length) await this.notify.notify(c.id, booking ? 'offday' : 'delivery', `${booking ? 'Off-day delivery delivered: ' : 'Delivered: '}${billed.filter((b) => b.productId !== 'OFF').map((b) => `${b.qty} × ${b.productId === 'R19' ? '19L' : b.productId === 'R13' ? '13L' : b.productId}`).join(', ')} · ${pk(bill)}`, db);
+      const shown = items.length ? await noteCodes(db) : null;
+      if (shown) await this.notify.notify(c.id, booking ? 'offday' : 'delivery', `${booking ? 'Off-day delivery delivered: ' : 'Delivered: '}${billed.filter((b) => b.productId !== 'OFF').map((b) => shown(`${b.qty} × ${b.productId}`, 'sale')).join(', ')} · ${pk(bill)}`, db);
       if (cash) await this.notify.notify(c.id, 'payment', `Paid ${pk(cash)} cash to the rider`, db);
       if (billed.length) await this.loyalty.earn(db, c.id, billed, date, tx.id);
 
@@ -159,14 +163,14 @@ export class DeliveriesService {
     this.seesArea(actor, c);
     const own = (k: string) => t.lines.filter((l) => l.account.code === k + c.id).reduce((s, l) => s + l.debit - l.credit, 0);
     const [prices, products, water, dep, moves] = [await this.pricing.customerPrices(c.id, date), await this.prisma.product.findMany({ where: { kind: { in: ['BOTTLE', 'OPEN_WATER'] } }, orderBy: { sortOrder: 'asc' } }), await this.balance(this.prisma, 'ar:' + c.id), await this.bottles.summary(c.id), await this.prisma.bottleMove.findMany({ where: { transactionId: id } })];
-    const items = (d.items ?? []) as { productId: string; qty: number; rate: number }[], net = d.netBottles ?? 0;
+    const items = (d.items ?? []) as { productId: string; qty: number; rate: number }[], net = d.netBottles ?? 0, shown = await noteCodes(this.prisma);
     return {
       id: t.id, ref: t.ref, date, createdAt: t.createdAt, by: t.createdBy, closed, customer: { id: c.id, name: c.name, number: c.number, creditLimit: c.creditLimit },
       items: products.filter((p) => p.active || items.some((i) => i.productId === p.id)).map((p) => ({ productId: p.id, name: p.name, qty: items.filter((i) => i.productId === p.id).reduce((s, i) => s + i.qty, 0), rate: items.find((i) => i.productId === p.id)?.rate ?? prices[p.id] ?? null })).filter((i) => i.rate != null),
       offRate: d.offDayBookingId ? items.find((i) => i.productId === 'OFF')?.rate ?? prices.OFF ?? 0 : 0, empties19: d.empties19 ?? 0, cash, depositPart: d.split?.deposit ?? 0, depositRate: prices.DEP ?? 0,
       bottlesDecided: moves.some((m) => m.kind === 'empties' && m.status !== 'PENDING'),
       without: { water: water - own('ar:'), bottles: dep.bottles - net, depositDue: dep.due - own('dep:') - net * (prices.DEP ?? 0) }, now: { water, bottles: dep.bottles, depositDue: dep.due },
-      history: (d.history ?? []).map((h: any) => ({ at: h.at, by: h.editedBy ?? h.by, reason: h.reason ?? null, note: h.note, amount: h.amount })).reverse(),
+      history: (d.history ?? []).map((h: any) => ({ at: h.at, by: h.editedBy ?? h.by, reason: h.reason ?? null, note: shown(h.note, 'sale'), amount: h.amount })).reverse(),
     };
   }
 
@@ -207,7 +211,7 @@ export class DeliveriesService {
       if (p.billed.length) await this.loyalty.earn(db, c.id, p.billed, date, id);
       const held = await free();
       if (held < 0 && held < heldBefore) throw new BadRequestException(`${t.createdBy} has already handed that cash over: this change leaves them ${pk(-held)} short.`);
-      await this.notify.notify(c.id, 'adjust', `Correction to ${t.ref}: ${note}`, db);
+      await this.notify.notify(c.id, 'adjust', `Correction to ${t.ref}: ${(await noteCodes(db))(note, 'sale')}`, db);
       await this.audit.log(actor, 'Entry corrected', `${t.ref} · ${c.number} · ${c.name}`, why, { before: version, after: { amount: cash || p.bill || null, note } }, db);
       return { ref: t.ref, bill: p.bill, split: p.split };
     });
@@ -271,6 +275,7 @@ export class DeliveriesService {
     if (t.data?.allocatedTo) throw new BadRequestException('Already allocated.');
     const c = await this.prisma.customer.findUnique({ where: { id: customerId } });
     if (!c || c.status === 'PENDING' || c.status === 'REJECTED') throw new BadRequestException('Pick an approved customer.');
+    await mayActOn(this.prisma, actor, c.id);
     const date = fromDbDate(t.postingDate)!;
     const cash = t.amount ?? 0;
     return this.prisma.$transaction(async (db) => {
@@ -314,6 +319,18 @@ export class DeliveriesService {
     if (date !== todayPk() && (actor.role === 'RIDER' || date > todayPk())) throw new BadRequestException('Pick a day up to today.');
     const v = await this.prisma.visit.create({ data: { customerId: c.id, byId: actor.id, date: toDbDate(date), code: d.code, reason, offDayBookingId: d.offDayBookingId ?? null } });
     return { id: v.id, reason };
+  }
+
+  // -------------------------------------------------------------- location
+
+  /** The rider's app reports where he is while signed in. Blocking location does not stop deliveries. */
+  async setLocation(actor: Actor, d: { status: 'ON' | 'BLOCKED' | 'UNAVAILABLE' | 'OFF'; lat?: number; lng?: number; accuracy?: number }) {
+    if (d.status === 'ON' && (d.lat == null || d.lng == null)) throw new BadRequestException('The location is missing.');
+    const before = await this.prisma.staffLocation.findUnique({ where: { userId: actor.id } });
+    const data = { status: d.status, ...(d.status === 'ON' ? { lat: d.lat, lng: d.lng, accuracy: d.accuracy != null ? Math.round(d.accuracy) : null } : {}) };
+    await this.prisma.staffLocation.upsert({ where: { userId: actor.id }, update: data, create: { userId: actor.id, ...data } });
+    if (d.status === 'BLOCKED' && before?.status !== 'BLOCKED') await this.audit.log(actor, 'Location blocked', `${actor.name} blocked location in the rider app`);
+    return { status: d.status };
   }
 
   // -------------------------------------------------------------- route

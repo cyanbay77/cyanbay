@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../config.dart';
 import '../format.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 
 /// Hand cash to the admin or the owner. It stays with you until they accept it. Needs signal.
@@ -51,34 +52,57 @@ class _HandoverScreenState extends State<HandoverScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const gap = SizedBox(height: 12);
     return Scaffold(
       appBar: AppBar(title: const Text('Hand over cash')),
       body: RefreshIndicator(
         onRefresh: load,
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          if (error != null) Text(error!, style: const TextStyle(color: Color(CB.red))),
-          Text('Free to hand over: ${pkr(summary['cashFree'] ?? 0)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: ValueKey(receivers.length),
-            initialValue: to,
-            decoration: const InputDecoration(labelText: 'To'),
-            items: [for (final r in receivers) DropdownMenuItem(value: r['id'] as String, child: Text('${r['name']} (${r['role'] == 'OWNER' ? 'Owner' : 'Admin'})'))],
-            onChanged: (v) => setState(() => to = v),
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: pagePadding(context), children: [
+          if (error != null) ...[Notice.error(error!), gap],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(color: const Color(CB.headerPanel), borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Free to hand over', style: TextStyle(fontSize: 12, color: Color(CB.headerMuted))),
+              const SizedBox(height: 2),
+              Text(pkr(summary['cashFree'] ?? 0), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
+            ]),
           ),
-          const SizedBox(height: 12),
-          TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount (PKR)')),
-          const SizedBox(height: 12),
-          TextField(controller: note, decoration: const InputDecoration(labelText: 'Note (optional)'), onSubmitted: (_) => send()),
-          const SizedBox(height: 16),
+          gap,
+          Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Labeled('To', child: DropdownButtonFormField<String>(
+                key: ValueKey(receivers.length),
+                initialValue: to,
+                isExpanded: true,
+                items: [for (final r in receivers) DropdownMenuItem(value: r['id'] as String, child: Text('${r['name']} (${r['role'] == 'OWNER' ? 'Owner' : 'Admin'})', overflow: TextOverflow.ellipsis))],
+                onChanged: (v) => setState(() => to = v),
+              )),
+              gap,
+              Labeled('Amount (PKR)', child: TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: '0'))),
+              gap,
+              Labeled('Note (optional)', child: TextField(controller: note, onSubmitted: (_) => send())),
+            ]),
+          ),
+          gap,
           FilledButton(onPressed: busy ? null : send, child: const Text('Hand over')),
-          const Divider(height: 32),
-          const Text('My handovers', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 20),
+          Text('My handovers', style: heading(19)),
           for (final h in mine)
-            ListTile(
-              title: Text('${h['ref']} · ${pkr(h['amount'])} to ${h['to']}'),
-              subtitle: Text({'OPEN': 'Waiting · ${h['ageHours']} h', 'ACCEPTED': 'Accepted', 'REJECTED': 'Rejected: ${h['reason'] ?? ''}', 'CANCELLED': 'Cancelled'}[h['status']] ?? h['status']),
-              trailing: h['canCancel'] == true ? TextButton(onPressed: () => cancel(h), child: const Text('Cancel')) : null,
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Panel(
+                child: Row(children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${pkr(h['amount'])} to ${h['to']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 3),
+                    Text('${h['ref']}', style: const TextStyle(fontSize: 12, color: Color(CB.muted))),
+                    const SizedBox(height: 6),
+                    Pill({'OPEN': 'Waiting · ${h['ageHours']} h', 'ACCEPTED': 'Accepted', 'REJECTED': 'Rejected: ${h['reason'] ?? ''}', 'CANCELLED': 'Cancelled'}[h['status']] ?? h['status'], Color({'OPEN': CB.amber, 'ACCEPTED': CB.green, 'REJECTED': CB.red}[h['status']] ?? CB.muted)),
+                  ])),
+                  if (h['canCancel'] == true) TextButton(style: TextButton.styleFrom(foregroundColor: const Color(CB.red)), onPressed: () => cancel(h), child: const Text('Cancel')),
+                ]),
+              ),
             ),
         ]),
       ),

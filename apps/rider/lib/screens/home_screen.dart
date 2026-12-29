@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/api_client.dart';
 import '../api/session.dart';
@@ -6,7 +7,10 @@ import '../config.dart';
 import '../data/outbox.dart';
 import '../data/providers.dart';
 import '../format.dart';
+import '../location.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/line_icon.dart';
 import 'handover_screen.dart';
 import 'login_screen.dart';
 import 'noqr_screen.dart';
@@ -39,107 +43,127 @@ class HomeScreen extends ConsumerWidget {
       ref.invalidate(summaryProvider);
     }
 
+    Future<void> signOut() async {
+      if (Outbox.i.items.isNotEmpty) { toast(context, 'Some entries are not sent yet. Get signal and wait for them first.'); return; }
+      if (!await confirm(context, 'Sign out?', 'You will need your password to sign in again.', ok: 'Sign out', danger: true)) return;
+      await RiderLocation.i.stop();
+      await Api.i.post('/auth/logout', {'refreshToken': Session.refreshToken}).catchError((_) => null);
+      await Session.clear();
+      if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+    }
+
+    const gap = SizedBox(height: 12);
     return Scaffold(
-      appBar: AppBar(
-        title: Text('Today · ${Session.userName ?? ''}'),
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-            onPressed: () async {
-              if (Outbox.i.items.isNotEmpty) { toast(context, 'Some entries are not sent yet. Get signal and wait for them first.'); return; }
-              if (!await confirm(context, 'Sign out?', 'You will need your password to sign in again.', ok: 'Sign out')) return;
-              await Api.i.post('/auth/logout', {'refreshToken': Session.refreshToken}).catchError((_) => null);
-              await Session.clear();
-              if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
-            },
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: refresh,
-        child: ListView(padding: const EdgeInsets.all(12), children: [
-          ListenableBuilder(
-            listenable: Outbox.i,
-            builder: (_, __) => Outbox.i.items.isEmpty
-                ? const SizedBox.shrink()
-                : Card(
-                    color: Outbox.i.failed > 0 ? const Color(0xFFFDECEC) : const Color(0xFFFFF4E5),
-                    child: ListTile(
-                      leading: Icon(Outbox.i.failed > 0 ? Icons.error_outline : Icons.cloud_upload_outlined),
-                      title: Text(Outbox.i.failed > 0 ? '${Outbox.i.failed} entr${Outbox.i.failed > 1 ? 'ies' : 'y'} not accepted' : '${Outbox.i.waiting} waiting to send'),
-                      subtitle: Text(Outbox.i.failed > 0 ? 'Tap to see why' : 'They go automatically when there is signal'),
-                      onTap: () => _showOutbox(context),
-                    ),
-                  ),
-          ),
-          ListenableBuilder(
-            listenable: Outbox.i,
-            builder: (_, __) => Outbox.i.others == 0
-                ? const SizedBox.shrink()
-                : Card(child: ListTile(leading: const Icon(Icons.person_outline), title: Text('${Outbox.i.others} unsent from another rider'), subtitle: const Text('They are sent when that rider signs in on this phone'))),
-          ),
-          summary.when(
-            data: (s) => Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Cash with me', style: TextStyle(color: Color(CB.muted))),
-                  Text(pkr(s['cashWithMe'] ?? 0), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
-                  if ((s['handoverInTransit'] ?? 0) > 0) Text('${pkr(s['handoverInTransit'])} handed over, waiting to be accepted', style: const TextStyle(color: Color(CB.amber))),
-                  const SizedBox(height: 8),
-                  Text('${s['deliveries']} deliveries · ${s['bottles19Given']} × 19L given · ${s['empties19Back']} empties back'),
-                ]),
+      body: Column(children: [
+        _Header(route: route.valueOrNull, summary: summary, onSignOut: signOut),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: refresh,
+            child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: pagePadding(context), children: [
+              ListenableBuilder(
+                listenable: Outbox.i,
+                builder: (_, __) => Outbox.i.items.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _InfoCard(
+                          icon: Outbox.i.failed > 0 ? Icons.error_outline : Icons.cloud_upload_outlined,
+                          title: Outbox.i.failed > 0 ? '${Outbox.i.failed} entr${Outbox.i.failed > 1 ? 'ies' : 'y'} not accepted' : '${Outbox.i.waiting} waiting to send',
+                          text: Outbox.i.failed > 0 ? 'Tap to see why' : 'They go automatically when there is signal',
+                          ink: Outbox.i.failed > 0 ? CB.redInk : CB.amberInk,
+                          background: Outbox.i.failed > 0 ? CB.redBg : CB.amberBg,
+                          border: Outbox.i.failed > 0 ? CB.redLine : CB.amberLine,
+                          onTap: () => _showOutbox(context),
+                        ),
+                      ),
               ),
-            ),
-            loading: () => const LinearProgressIndicator(),
-            error: (e, _) => const SizedBox.shrink(),
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: FilledButton.icon(icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan QR'), onPressed: () async {
-              final n = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanScreen()));
-              if (n != null && context.mounted) _openCustomer(context, ref, n);
-            })),
-            const SizedBox(width: 8),
-            Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.keyboard), label: const Text('Type number'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 52)), onPressed: () async {
-              final n = await _askNumber(context);
-              if (n != null && context.mounted) _openCustomer(context, ref, n);
-            })),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const NoQrScreen()));
-              ref.invalidate(summaryProvider);
-            }, child: const Text('No QR sale'))),
-            const SizedBox(width: 8),
-            Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const HandoverScreen()));
-              ref.invalidate(summaryProvider);
-            }, child: const Text('Hand over cash'))),
-          ]),
-          const SizedBox(height: 16),
-          route.when(
-            data: (r) {
-              final stops = List<Map<String, dynamic>>.from((r['stops'] as List).map((x) => Map<String, dynamic>.from(x)));
-              final pending = stops.where((s) => s['status'] == 'pending').length;
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('Route · $pending of ${stops.length} still to go${r['offline'] == true ? ' · saved copy (no signal)' : ''}', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(CB.muted))),
-                const SizedBox(height: 6),
-                if (stops.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No deliveries planned for today.'))),
-                for (final s in stops) _StopTile(stop: s, onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => StopScreen(customer: Map<String, dynamic>.from(s['customer']), stop: s)));
-                  ref.invalidate(routeProvider);
+              ListenableBuilder(
+                listenable: Outbox.i,
+                builder: (_, __) => Outbox.i.others == 0
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _InfoCard(icon: Icons.person_outline, title: '${Outbox.i.others} unsent from another rider', text: 'They are sent when that rider signs in on this phone'),
+                      ),
+              ),
+              ListenableBuilder(
+                listenable: RiderLocation.i,
+                builder: (_, __) {
+                  final s = RiderLocation.i.state;
+                  if (s == 'on' || s == 'checking' || s == 'off') return const SizedBox.shrink();
+                  final blocked = s == 'blocked';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _InfoCard(
+                      icon: blocked ? Icons.location_off : Icons.location_disabled,
+                      title: blocked ? 'Location is blocked' : 'Location is not available',
+                      text: 'The office cannot see where you are. Deliveries still work. Tap to try again.',
+                      ink: blocked ? CB.redInk : CB.amberInk,
+                      background: blocked ? CB.redBg : CB.amberBg,
+                      border: blocked ? CB.redLine : CB.amberLine,
+                      onTap: RiderLocation.i.start,
+                    ),
+                  );
+                },
+              ),
+              const Text('Quick actions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              gap,
+              _TileRow(
+                _ActionTile(icon: LineIconKind.qr, label: 'Scan QR code', hint: 'Open the customer', color: const Color(CB.teal), background: const Color(0xFFE3F3F5), onTap: () async {
+                  final n = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanScreen()));
+                  if (n != null && context.mounted) _openCustomer(context, ref, n);
+                }),
+                _ActionTile(icon: LineIconKind.pen, label: 'No QR code', hint: 'Admin allocates it', color: const Color(0xFF8A4B08), background: const Color(0xFFFFF1DC), onTap: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const NoQrScreen()));
                   ref.invalidate(summaryProvider);
                 }),
-              ]);
-            },
-            loading: () => const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
-            error: (e, _) => Card(child: Padding(padding: const EdgeInsets.all(16), child: Text('Could not load the route: $e'))),
+              ),
+              const SizedBox(height: 10),
+              _TileRow(
+                _ActionTile(icon: LineIconKind.number, label: 'Type number', hint: 'Customer number, CB-…', color: const Color(0xFF5B3FC4), background: const Color(0xFFEFEDFF), onTap: () async {
+                  final n = await _askNumber(context);
+                  if (n != null && context.mounted) _openCustomer(context, ref, n);
+                }),
+                _ActionTile(icon: LineIconKind.cash, label: 'Hand over cash', hint: 'To the admin or owner', color: const Color(CB.green), background: const Color(0xFFE8F6EC), onTap: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const HandoverScreen()));
+                  ref.invalidate(summaryProvider);
+                }),
+              ),
+              const SizedBox(height: 16),
+              route.when(
+                data: (r) {
+                  final stops = List<Map<String, dynamic>>.from((r['stops'] as List).map((x) => Map<String, dynamic>.from(x)));
+                  final done = stops.where((s) => s['status'] == 'delivered').toList();
+                  final toDeliver = stops.where((s) => s['status'] != 'delivered').toList();
+                  Widget tile(Map<String, dynamic> s) => Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: _StopTile(stop: s, onTap: () async {
+                          await Navigator.push(context, MaterialPageRoute(builder: (_) => StopScreen(customer: Map<String, dynamic>.from(s['customer']), stop: s)));
+                          ref.invalidate(routeProvider);
+                          ref.invalidate(summaryProvider);
+                        }),
+                      );
+                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                      Expanded(child: Text("Today's deliveries", style: heading(19))),
+                      Text('${done.length} of ${stops.length} done', style: const TextStyle(fontSize: 12, color: Color(CB.muted))),
+                    ]),
+                    if (r['offline'] == true) ...[gap, const Notice.warn('Saved copy (no signal)')],
+                    if (stops.isEmpty) ...[gap, const Panel(child: Text('No deliveries planned for today.', style: TextStyle(color: Color(CB.slate))))],
+                    if (toDeliver.isNotEmpty) ...[gap, _SectionLabel('To deliver (${toDeliver.length})', const Color(CB.teal))],
+                    for (final s in toDeliver) tile(s),
+                    if (stops.isNotEmpty && toDeliver.isEmpty) ...[gap, const Notice.good("All of today's customers are done.")],
+                    if (done.isNotEmpty) ...[const SizedBox(height: 16), _SectionLabel('Done today (${done.length})', const Color(CB.green))],
+                    for (final s in done) tile(s),
+                  ]);
+                },
+                loading: () => const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+                error: (e, _) => Notice.error('Could not load the route: $e'),
+              ),
+            ]),
           ),
-        ]),
-      ),
+        ),
+      ]),
     );
   }
 
@@ -153,15 +177,169 @@ class HomeScreen extends ConsumerWidget {
   }
 
   void _showOutbox(BuildContext context) {
-    showModalBottomSheet(context: context, showDragHandle: true, builder: (c) => ListenableBuilder(listenable: Outbox.i, builder: (_, __) => ListView(padding: const EdgeInsets.all(12), children: [
+    showModalBottomSheet(context: context, showDragHandle: true, builder: (c) => ListenableBuilder(listenable: Outbox.i, builder: (_, __) => ListView(padding: pagePadding(c).copyWith(top: 0), children: [
+      Text('Not sent yet', style: heading(20)),
       for (final x in Outbox.i.items)
-        ListTile(
-          title: Text(x.label),
-          subtitle: Text(x.status == 'failed' ? 'Not accepted: ${x.error}' : 'Waiting for signal'),
-          trailing: x.status == 'failed' ? TextButton(onPressed: () async { if (await confirm(c, 'Remove this entry?', 'It was not accepted and will not be sent. Enter it again if needed.', ok: 'Remove', danger: true)) Outbox.i.discard(x.clientId); }, child: const Text('Remove')) : null,
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Panel(
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(x.label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                Text(x.status == 'failed' ? 'Not accepted: ${x.error}' : 'Waiting for signal', style: TextStyle(fontSize: 12, color: Color(x.status == 'failed' ? CB.redInk : CB.muted))),
+              ])),
+              if (x.status == 'failed') TextButton(style: TextButton.styleFrom(foregroundColor: const Color(CB.red)), onPressed: () async { if (await confirm(c, 'Remove this entry?', 'It was not accepted and will not be sent. Enter it again if needed.', ok: 'Remove', danger: true)) Outbox.i.discard(x.clientId); }, child: const Text('Remove')),
+            ]),
+          ),
         ),
     ])));
   }
+}
+
+/// Dark top of the page: who is signed in, the date, sign out and the cash in hand.
+class _Header extends StatelessWidget {
+  final Map<String, dynamic>? route;
+  final AsyncValue<Map<String, dynamic>> summary;
+  final VoidCallback onSignOut;
+  const _Header({required this.route, required this.summary, required this.onSignOut});
+
+  @override
+  Widget build(BuildContext context) {
+    const small = TextStyle(fontSize: 12, color: Color(CB.headerMuted));
+    final areas = {for (final s in (route?['stops'] as List? ?? [])) if (s['customer']?['area'] != null) '${s['customer']['area']}'}.join(', ');
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Container(
+        width: double.infinity,
+        color: const Color(CB.ink),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(areas.isEmpty ? 'Rider' : 'Rider · $areas', maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                  const SizedBox(height: 2),
+                  Text(Session.userName ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: heading(20, color: Colors.white)),
+                ])),
+                const SizedBox(width: 12),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(todayLabelPk(), style: small),
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    onPressed: onSignOut,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(48, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: const Color(CB.headerMuted),
+                      side: const BorderSide(color: Color(0xFF5B7C86)),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Sign out'),
+                  ),
+                ]),
+              ]),
+              summary.when(
+                data: (s) => Container(
+                  margin: const EdgeInsets.only(top: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(color: const Color(CB.headerPanel), borderRadius: BorderRadius.circular(12)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Cash with me', style: small),
+                    const SizedBox(height: 2),
+                    Text(pkr(s['cashWithMe'] ?? 0), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+                    if ((s['handoverInTransit'] ?? 0) > 0) Text('${pkr(s['handoverInTransit'])} handed over, waiting to be accepted', style: const TextStyle(fontSize: 12, color: Color(0xFFF3D3A6))),
+                    const SizedBox(height: 2),
+                    Text('${s['deliveries']} deliveries · ${s['bottles19Given']} × 19L given · ${s['empties19Back']} empties back', style: small),
+                  ]),
+                ),
+                loading: () => const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator(color: Color(0xFF5FD0DE), backgroundColor: Color(CB.headerPanel))),
+                error: (e, _) => const SizedBox.shrink(),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Two quick actions side by side, equally tall.
+class _TileRow extends StatelessWidget {
+  final Widget left, right;
+  const _TileRow(this.left, this.right);
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 10), Expanded(child: right)]),
+      );
+}
+
+/// A quick action, as on the Branch app's home: icon on a coloured square, a label and a short hint.
+class _ActionTile extends StatelessWidget {
+  final LineIconKind icon;
+  final String label, hint;
+  final Color color, background;
+  final VoidCallback onTap;
+  const _ActionTile({required this.icon, required this.label, required this.hint, required this.color, required this.background, required this.onTap});
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 116),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          foregroundColor: const Color(CB.ink),
+          textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, height: 1.2),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 42,
+            height: 42,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+            child: LineIcon(icon, size: 22, color: color),
+          ),
+          const SizedBox(height: 6),
+          Text(label, textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          Text(hint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400, height: 1.2, color: Color(CB.muted))),
+        ]),
+      );
+}
+
+class _InfoCard extends StatelessWidget {
+  final IconData icon;
+  final String title, text;
+  final int ink, background, border;
+  final VoidCallback? onTap;
+  const _InfoCard({required this.icon, required this.title, required this.text, this.ink = CB.slate, this.background = 0xFFFFFFFF, this.border = CB.line, this.onTap});
+  @override
+  Widget build(BuildContext context) => Panel(
+        color: Color(background),
+        border: Color(border),
+        onTap: onTap,
+        child: Row(children: [
+          Icon(icon, color: Color(ink)),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(ink))),
+            Text(text, style: TextStyle(fontSize: 12, color: Color(ink))),
+          ])),
+          if (onTap != null) Icon(Icons.chevron_right, color: Color(ink)),
+        ]),
+      );
+}
+
+class _SectionLabel extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _SectionLabel(this.text, this.color);
+  @override
+  Widget build(BuildContext context) => Text(text.toUpperCase(), semanticsLabel: text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.52, color: color));
 }
 
 class _StopTile extends StatelessWidget {
@@ -172,27 +350,27 @@ class _StopTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = Map<String, dynamic>.from(stop['customer']);
-    final st = stop['status'];
-    final off = stop['kind'] == 'offday';
-    final statusPill = st == 'delivered' ? Pill('Delivered ${timePk(stop['deliveredAt'])}', const Color(CB.green)) : st == 'not-delivered' ? Pill('Not delivered', const Color(CB.amber)) : const Pill('Pending', Color(CB.red));
-    return Card(
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [Expanded(child: Text('${c['name']} · ${c['number']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))), statusPill]),
-            if ((c['address'] ?? '').toString().isNotEmpty) Text(c['address'], style: const TextStyle(color: Color(CB.muted))),
-            const SizedBox(height: 6),
-            Wrap(spacing: 8, runSpacing: 4, children: [
-              off ? Pill('Off-day · ${stop['offDay']?['qty'] ?? ''} × 19L', const Color(CB.purple)) : const Pill('Planned', Color(CB.teal)),
-              Text(waterText(stop['waterBalance'] ?? 0)),
-              Text('· ${stop['bottles']} bottles · ${depositText(stop['depositDue'] ?? 0)}'),
-            ]),
-            if (stop['notDeliveredReason'] != null) Text(stop['notDeliveredReason'], style: const TextStyle(color: Color(CB.amber))),
-          ]),
-        ),
-      ),
+    final done = stop['status'] == 'delivered';
+    final water = (stop['waterBalance'] ?? 0) as num, limit = c['creditLimit'] as num?;
+    const small = TextStyle(fontSize: 12, color: Color(CB.muted));
+    Widget line(Widget w) => Padding(padding: const EdgeInsets.only(top: 3), child: w);
+    return Panel(
+      onTap: onTap,
+      color: done ? const Color(0xFFF8FBF9) : Colors.white,
+      border: Color(done ? 0xFFD5E9DB : CB.line),
+      child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${c['name']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          if ((c['address'] ?? '').toString().isNotEmpty) line(Text(c['address'], style: small)),
+          line(Text('${c['number']} · ${stop['bottles']} bottles · ${depositText(stop['depositDue'] ?? 0)}', style: small)),
+          line(Text(waterText(water), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(limit != null && water > limit ? CB.red : CB.ink)))),
+          if (done) line(Text('Delivered ${timePk(stop['deliveredAt'])}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(CB.green)))),
+          if (stop['kind'] == 'offday') Padding(padding: const EdgeInsets.only(top: 7), child: Pill('Off-day booking: ${stop['offDay']?['qty'] ?? ''} × 19L', const Color(CB.purple))),
+          if (stop['status'] == 'not-delivered') Padding(padding: const EdgeInsets.only(top: 7), child: Pill(stop['notDeliveredReason'] == null ? 'Not delivered' : 'Not delivered: ${stop['notDeliveredReason']}', const Color(CB.redInk))),
+        ])),
+        const SizedBox(width: 12),
+        const Icon(Icons.chevron_right, color: Color(CB.muted)),
+      ]),
     );
   }
 }
