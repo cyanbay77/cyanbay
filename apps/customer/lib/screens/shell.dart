@@ -14,7 +14,7 @@ import 'store_screen.dart';
 class Shell extends ConsumerWidget {
   const Shell({super.key});
 
-  static const _tabs = [('home', 'Home'), ('statement', 'Statement'), ('shop', 'Shop'), ('alerts', 'Alerts'), ('profile', 'Profile')];
+  static const _tabs = [('home', 'Home'), ('statement', 'Statement'), ('shop', 'Shop'), ('alerts', 'Notifications'), ('profile', 'Profile')];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -88,11 +88,14 @@ class _Tab extends StatelessWidget {
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               SvgIcon(icon, size: 20, color: color),
               const SizedBox(height: 4),
-              Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: color)),
+              // "Notifications" is wider than a tab on a small phone: shrink it rather than cut it off.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: color)),
+              ),
             ]),
           ),
         ),

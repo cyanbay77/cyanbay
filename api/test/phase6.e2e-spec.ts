@@ -10,6 +10,7 @@ import * as argon2 from 'argon2';
 import { AppModule } from '../src/app.module';
 import { resetDb } from './reset-db';
 import { configure } from '../src/main';
+import { BottlesService } from '../src/bottles/bottles.service';
 import { PrismaService } from '../src/common/prisma.service';
 import { todayPk } from '../src/common/dates';
 
@@ -132,6 +133,51 @@ describe('Phase 6: branch rep', () => {
     await post('rep', '/branch/rental-returns', { customerId: ids.ali, qty: 3 }, 400);
     await post('rep', '/branch/rental-returns', { customerId: ids.ali, qty: 1 });
     await post('rep', '/branch/rental-returns', { customerId: ids.ali, qty: 2 }, 400); // one is waiting for approval
+  });
+
+  it('cash give: only the deposit released by an approved return, never more than the cash held', async () => {
+    await customer('sara', '03471110004', { name: 'Sara Ahmed' });
+    const view = () => get('rep', '/branch/customers/' + ids['sara#']), id = ids.sara;
+    await post('rep', '/branch/rentals', { customerId: id, qty: 3, cash: 3001 }, 400);
+    await post('rep', '/branch/rentals', { customerId: id, qty: 3, cash: 0 });
+    expect(await view()).toMatchObject({ bottles: 3, depositDue: 3000 });
+    // the deposit counts in what can be collected
+    await post('rep', '/branch/payments', { customerId: id, amount: 8001 }, 400);
+    expect((await post('rep', '/branch/payments', { customerId: id, amount: 3000 })).body.split).toEqual({ water: 0, deposit: 3000, advance: 0 });
+    await post('rep', '/branch/refunds', { customerId: id, amount: 1 }, 400);
+    // waiting for approval: nothing can be given, and a refused return saves nothing
+    await post('rep', '/branch/rental-returns', { customerId: id, qty: 2, cash: 2000 }, 400);
+    expect((await view()).returnsWaiting).toBe(0);
+    const back = { customerId: id, qty: 2, cash: 0, clientId: 'back-1' };
+    await post('rep', '/branch/rental-returns', back);
+    expect((await post('rep', '/branch/rental-returns', back)).body.duplicate).toBe(true);
+    expect((await view()).returnsWaiting).toBe(2);
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 2000 }, 400)).body.message).toMatch(/once the owner or admin approves/);
+    const move = await prisma.bottleMove.findFirstOrThrow({ where: { customerId: id, status: 'PENDING' } });
+    await app.get(BottlesService).decide({ kind: 'staff', id: ids.owner, name: 'Owner', role: 'OWNER' } as any, move.id, 2, null);
+    expect((await view()).depositDue).toBe(-2000);
+    const cash = await balance('cash:' + ids.rep);
+    await post('rep', '/branch/refunds', { customerId: id, amount: 2001 }, 400);
+    const r = (await post('rep', '/branch/refunds', { customerId: id, amount: 1500, clientId: 'give-1' })).body;
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 1500, clientId: 'give-1' })).body.duplicate).toBe(true);
+    expect(await balance('cash:' + ids.rep)).toBe(cash - 1500);
+    expect(await entry(r.ref)).toMatchObject({ type: 'refund', amount: 1500, move: -1500, edit: null });
+    // with a new return, cash can pay what the earlier approval left
+    const b = (await post('rep', '/branch/rental-returns', { customerId: id, qty: 1, cash: 500 })).body;
+    expect(b.refundRef).toBeTruthy();
+    expect(await view()).toMatchObject({ depositDue: 0, returnsWaiting: 1 });
+    const h = (await post('rep', '/handovers', { toUserId: ids.owner, amount: (await get('rep', '/branch/home')).cash.inHand })).body;
+    const last = await prisma.bottleMove.findFirstOrThrow({ where: { customerId: id, status: 'PENDING' } });
+    await app.get(BottlesService).decide({ kind: 'staff', id: ids.owner, name: 'Owner', role: 'OWNER' } as any, last.id, 1, null);
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 1000 }, 400)).body.message).toMatch(/You hold only PKR 0/);
+    await post('rep', `/handovers/${h.id}/cancel`, {});
+  });
+
+  it('customer search: names in any order, numbers without the dash, +92 mobiles', async () => {
+    const find = async (q: string) => (await get('rep', '/customers?q=' + encodeURIComponent(q))).rows.map((r: any) => r.name);
+    const n = ids['sara#'].slice(3);
+    for (const q of ['sara', 'ahmed  sara', 'CB' + n, 'cb ' + n, ids['sara#'], n, '+92 347 1110004', '0092-3471110004', '923471110004', '0347-1110004']) expect(await find(q)).toEqual(['Sara Ahmed']);
+    expect(await find('sara khan')).toEqual([]);
   });
 
   it('expense: counter categories only, never more than the cash held', async () => {

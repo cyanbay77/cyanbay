@@ -7,7 +7,7 @@ What it does: sign up (goes to the admin for approval), sign in, first sign-in a
   today's and future off-day orders with **Cancel** (asks to confirm), and the latest 3 alerts (amounts in bold).
 - **Statements:** Cash, Bottles (swaps with no net change are hidden), Deposit, Points.
 - **Store:** items for cash or points, own orders, cancel within the allowed window.
-- **Alerts:** deliveries, payments, off-day booked / cancelled / delivered, store orders, approvals.
+- **Notifications:** deliveries, payments, off-day booked / cancelled / delivered, store orders, approvals.
 - **Profile:** details, my prices, QR, tell us about a JazzCash/bank payment, complaint, change password, sign out.
 
 > **Status:** checked with Flutter 3.50 (`flutter analyze`: no errors or warnings; `flutter test`: passing).
@@ -22,7 +22,7 @@ flutter pub get        # the android/ folder is included; INTERNET and notificat
 
 ### Push notifications (Firebase, one time)
 
-The app works without Firebase (alerts still appear in the Alerts tab); push needs a Firebase project:
+The app works without Firebase (alerts still appear in the Notifications tab); push needs a Firebase project:
 
 1. Create a Firebase project (e.g. "Cyan Bay") at console.firebase.google.com and add an **Android app** with the
    package name from `android/app/build.gradle.kts` (`applicationId`, change it to e.g. `pk.cyanbay.customer` first).

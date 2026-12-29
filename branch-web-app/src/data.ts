@@ -36,7 +36,7 @@ export function useRefresh() {
 export const newId = () => 'branch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 
 const LABEL: Record<string, string> = {
-  counterSale: 'Counter sale', bottleSale: 'Counter sale', payment: 'Payment received', rental: 'Rental deposit', bottlesBack: 'Bottles received back', expense: 'Expense', handover: 'Cash handover',
+  counterSale: 'Counter sale', bottleSale: 'Counter sale', payment: 'Payment received', rental: 'Rental deposit', bottlesBack: 'Bottles received back', refund: 'Cash given', expense: 'Expense', handover: 'Cash handover',
   stockHandover: 'Stock handover', shortage: 'Ledger adjustment', stockAdjust: 'Stock correction', stockPurchase: 'Stock purchase',
 };
 export const typeLabel = (t: string) => LABEL[t] ?? 'Entry';
@@ -52,6 +52,7 @@ export function describe(t: Pick<Entry, 'type' | 'note'> & Partial<Pick<Entry, '
     case 'expense': return parts('Expense', category, note);
     case 'rental': return parts('Rental deposit', note);
     case 'bottlesBack': return parts('Bottles received back', note.match(/^\d+ × 19L/)?.[0]);
+    case 'refund': return 'Bottle deposit given back in cash';
     case 'handover': return parts(note.replace(/ accepted$/, ''), `PKR ${fmt(t.amount)} cash`, t.move! < 0 ? 'sent' : 'received');
     default: return parts(typeLabel(t.type), note);
   }

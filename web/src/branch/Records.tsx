@@ -9,7 +9,7 @@ import Counter from './Counter';
 import { Expense, Payment } from './Cash';
 
 const LABEL: Record<string, [string, IconName]> = {
-  counterSale: ['Water refill', 'drop'], bottleSale: ['Bottles sold', 'cart'], payment: ['Cash collected', 'wallet'], rental: ['Rented out', 'bottle'], bottlesBack: ['Received back', 'back2'],
+  counterSale: ['Water refill', 'drop'], bottleSale: ['Bottles sold', 'cart'], payment: ['Cash collected', 'wallet'], rental: ['Rented out', 'bottle'], bottlesBack: ['Received back', 'back2'], refund: ['Cash given', 'out'],
   expense: ['Expense', 'out'], handover: ['Cash handover', 'swap'], stockHandover: ['Stock handover', 'swap'], shortage: ['Cash difference', 'lock'], stockAdjust: ['Count corrected', 'edit'], stockPurchase: ['Stock bought', 'cart'],
 };
 const name = (t: string) => LABEL[t]?.[0] ?? 'Entry';

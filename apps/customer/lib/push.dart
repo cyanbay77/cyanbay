@@ -3,7 +3,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'api/api_client.dart';
 
 /// Push notifications (Firebase Cloud Messaging). Needs android/app/google-services.json from the Cyan Bay Firebase project;
-/// without it the app still works and alerts are shown in the Alerts tab.
+/// without it the app still works and alerts are shown in the Notifications tab.
 class Push {
   static bool _ready = false;
 

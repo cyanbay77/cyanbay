@@ -9,9 +9,10 @@ const Scanner = lazy(() => import('./Scanner'));
 export interface Picked { number: string; name: string; status: string }
 
 /** Scan the customer's QR or search by name, number or mobile; then his balance and bottles. */
-export default function CustomerBox({ required, who, customer: c, error, onPick }: { required: boolean; who: Picked | null; customer: Customer | null; error: unknown; onPick: (p: Picked | null) => void }) {
+export default function CustomerBox({ required, who, customer: c, error, onPick, onType }: { required: boolean; who: Picked | null; customer: Customer | null; error: unknown; onPick: (p: Picked | null) => void; onType: (text: string) => void }) {
   const ui = useUi(), qc = useQueryClient();
-  const [q, setQ] = useState(who?.name ?? '');
+  const [q, setText] = useState(who?.name ?? '');
+  const setQ = (v: string) => { setText(v); onType(v); };
   const [scan, setScan] = useState(false);
   const text = q.trim();
   const { data, error: searchErr, isFetched } = useQuery({ queryKey: ['branch', 'search', text], queryFn: () => api<{ rows: (Picked & { id: string; phone: string })[] }>('/customers', { query: { q: text, take: 6 } }), enabled: !who && text.length >= 2 });
