@@ -39,6 +39,7 @@ flutter build apk --release --dart-define=API_URL=https://<your-api>
 | File | What |
 |---|---|
 | `lib/api/` | HTTP client (token refresh), secure session storage |
+| `lib/theme.dart`, `lib/widgets/` | The look (colours, fonts, buttons, fields) and shared parts, from the prototype's Rider app |
 | `lib/data/outbox.dart` | Offline queue (SQLite): every entry gets a clientId, is saved, then sent; retried every 20 s and when the app opens |
 | `lib/data/providers.dart` | Route (with a saved copy for no signal) and today's summary |
 | `lib/screens/` | Sign-in, home and route, stop (delivery entry / not delivered), QR scan, no-QR sale, handover |

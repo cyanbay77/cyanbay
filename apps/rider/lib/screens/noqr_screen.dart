@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../api/api_client.dart';
+import '../config.dart';
 import '../data/outbox.dart';
 import '../format.dart';
 import '../widgets/common.dart';
-import '../widgets/counter.dart';
+import '../widgets/bottle_entry.dart';
 import 'stop_screen.dart';
 
 /// Sale without the customer's QR. Name and mobile are optional; the admin allocates it to the customer later.
@@ -42,20 +43,38 @@ class _NoQrScreenState extends State<NoQrScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const gap = SizedBox(height: 12), amber = Color(CB.amberInk);
     return Scaffold(
       appBar: AppBar(title: const Text('No QR sale')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Counter(label: '19L filled given', value: r19, onChanged: (v) => setState(() => r19 = v)),
-        Counter(label: '13L filled given', value: r13, onChanged: (v) => setState(() => r13 = v)),
-        Counter(label: '19L empties taken back', value: empties, onChanged: (v) => setState(() => empties = v)),
-        const SizedBox(height: 12),
-        TextField(controller: cash, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Cash received (PKR)')),
-        const SizedBox(height: 12),
-        TextField(controller: name, decoration: const InputDecoration(labelText: 'Customer name (optional)')),
-        const SizedBox(height: 12),
-        TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile (optional)'), onSubmitted: (_) => save()),
-        const SizedBox(height: 16),
-        FilledButton(onPressed: busy ? null : save, child: Text(busy ? 'Saving…' : 'Save')),
+      body: ListView(padding: pagePadding(context), children: [
+        Panel(
+          color: const Color(CB.amberBg),
+          border: const Color(CB.amberLine),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('No QR delivery', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: amber)),
+            const SizedBox(height: 4),
+            const Text('The admin allocates it to the right customer.', style: TextStyle(fontSize: 12, color: amber)),
+            gap,
+            Labeled('Customer name (optional)', color: amber, child: TextField(controller: name, textInputAction: TextInputAction.next, decoration: const InputDecoration(hintText: 'e.g. Mrs. Khan, House 14'))),
+            gap,
+            Labeled('Mobile (optional)', color: amber, child: TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(hintText: '03xx xxxxxxx'))),
+          ]),
+        ),
+        gap,
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            BottleEntry(
+              r19: r19, r13: r13, empties: empties,
+              on19: (v) => setState(() => r19 = v),
+              on13: (v) => setState(() => r13 = v),
+              onEmpties: (v) => setState(() => empties = v),
+            ),
+            CashField(controller: cash, onSubmitted: save),
+          ]),
+        ),
+        gap,
+        FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(48, 54)), onPressed: busy ? null : save, child: Text(busy ? 'Saving…' : 'Save')),
       ]),
     );
   }

@@ -4,8 +4,9 @@ import '../api/api_client.dart';
 import '../config.dart';
 import '../data/outbox.dart';
 import '../format.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/counter.dart';
+import '../widgets/bottle_entry.dart';
 
 /// Best-effort location pin for the entry (never blocks saving).
 Future<Map<String, double>?> currentPin() async {
@@ -79,20 +80,20 @@ class _StopScreenState extends State<StopScreen> {
       final r = await Outbox.i.submit('/deliveries', body, '${c['name']} · ${parts.join(' · ')}');
       if (!mounted) return;
       if (r == null) {
-        await showDialog(context: context, builder: (d) => AlertDialog(title: const Text('Saved on the phone'), content: const Text('No signal. It will be sent automatically.'), actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))]));
+        await showResult(context, 'Saved on the phone', 'No signal. It will be sent automatically.', icon: Icons.cloud_upload_outlined, color: const Color(CB.amber));
       } else {
         final s = r['split'] == null ? null : Map<String, dynamic>.from(r['split']);
-        await showDialog(context: context, builder: (d) => AlertDialog(
-          title: Text('Saved · ${r['ref'] ?? ''}'),
-          content: Text([
+        await showResult(
+          context,
+          'Saved · ${r['ref'] ?? ''}',
+          [
             if ((r['bill'] ?? 0) > 0) 'Bill ${pkr(r['bill'])}',
             if (s != null && cashN > 0) 'Cash ${pkr(cashN)}: water ${pkr(s['water'])}, deposit ${pkr(s['deposit'])}, advance ${pkr(s['advance'])}',
             if ((r['emptiesWaitingApproval'] ?? 0) > 0) '${r['emptiesWaitingApproval']} extra empties sent for approval',
             if (r['waterBalance'] != null) 'Water balance now: ${waterText(r['waterBalance'])}',
             if (r['overCreditLimit'] == true) 'Over the credit limit.',
-          ].join('\n')),
-          actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
-        ));
+          ].join('\n'),
+        );
       }
       if (mounted) Navigator.pop(context);
     } on ApiError catch (e) {
@@ -104,8 +105,9 @@ class _StopScreenState extends State<StopScreen> {
 
   Future<void> notDelivered() async {
     const reasons = {'not-home': 'Customer not at home', 'not-needed': 'Customer did not need water today', 'credit-limit': 'Balance over the credit limit', 'other': 'Other (write the reason)'};
-    final code = await showModalBottomSheet<String>(context: context, showDragHandle: true, builder: (c) => ListView(shrinkWrap: true, children: [
-      for (final e in reasons.entries) ListTile(title: Text(e.value), onTap: () => Navigator.pop(c, e.key)),
+    final code = await showModalBottomSheet<String>(context: context, showDragHandle: true, builder: (c) => ListView(shrinkWrap: true, padding: pagePadding(c).copyWith(top: 0), children: [
+      Text('Not delivered', style: heading(20)),
+      for (final e in reasons.entries) Padding(padding: const EdgeInsets.only(top: 10), child: Panel(onTap: () => Navigator.pop(c, e.key), child: Text(e.value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)))),
     ]));
     if (code == null || !mounted) return;
     String? text;
@@ -125,35 +127,71 @@ class _StopScreenState extends State<StopScreen> {
   @override
   Widget build(BuildContext context) {
     final b = bill;
+    // from the route until the fresh balances arrive (or when there is no signal)
+    num figure(String k) => (c[k] ?? widget.stop?[k] ?? 0) as num;
+    final water = figure('waterBalance'), deposit = figure('depositDue');
+    Color dueColor(num v) => Color(v > 0 ? CB.redInk : CB.green);
+    const gap = SizedBox(height: 12);
     return Scaffold(
-      appBar: AppBar(title: Text('${c['name']}')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text('${c['number']} · ${c['phone'] ?? ''}', style: const TextStyle(color: Color(CB.muted))),
-        if ((c['address'] ?? '').toString().isNotEmpty) Text(c['address']),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 6, children: [
-          Pill(waterText(c['waterBalance'] ?? 0), Color((c['waterBalance'] ?? 0) > 0 ? CB.red : CB.green)),
-          Pill('${c['bottles'] ?? 0} bottles', const Color(CB.teal)),
-          Pill(depositText(c['depositDue'] ?? 0), Color((c['depositDue'] ?? 0) > 0 ? CB.red : CB.green)),
-          if (offDay != null) Pill('Off-day booking ${offDay!['ref']} · ${offDay!['qty']} × 19L', const Color(CB.purple)),
-          if (deactivated) const Pill('Deactivated: payments and returns only', Color(CB.red)),
-        ]),
-        const Divider(height: 32),
-        if (!deactivated) ...[
-          Counter(label: '19L filled given', value: r19, onChanged: (v) => setState(() => r19 = v)),
-          Counter(label: '13L filled given', value: r13, onChanged: (v) => setState(() => r13 = v)),
+      appBar: AppBar(title: Text(deactivated ? 'Payment or bottle return' : 'Delivery')),
+      body: ListView(padding: pagePadding(context), children: [
+        if (deactivated) ...[
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: const Color(CB.redBg), border: Border.all(color: const Color(CB.red), width: 1.5), borderRadius: BorderRadius.circular(16)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Customer deactivated', style: heading(19, color: const Color(CB.redInk))),
+              const SizedBox(height: 8),
+              const Text('Payments and bottle returns only.', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(CB.redInk))),
+            ]),
+          ),
+          gap,
         ],
-        Counter(label: '19L empties taken back', value: empties, onChanged: (v) => setState(() => empties = v)),
-        if (empties > r19) Text('${empties - r19} more empties than filled: these wait for owner or admin approval.', style: const TextStyle(color: Color(CB.amber))),
-        const SizedBox(height: 12),
-        TextField(controller: cash, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Cash received (PKR)'), onSubmitted: (_) => save()),
-        const SizedBox(height: 8),
-        if (b != null && b > 0) Text('Bill today: ${pkr(b)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        const Text('Cash goes to the water bill first, then the deposit, then an advance.', style: TextStyle(color: Color(CB.muted), fontSize: 12)),
-        const SizedBox(height: 16),
-        FilledButton(onPressed: busy ? null : save, child: Text(busy ? 'Saving…' : 'Save')),
-        const SizedBox(height: 8),
-        if (widget.stop != null && widget.stop!['status'] == 'pending') OutlinedButton(onPressed: busy ? null : notDelivered, style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), child: const Text('Not delivered')),
+        Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('${c['name']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text('${c['number']} · ${c['phone'] ?? ''}', style: const TextStyle(fontSize: 12, color: Color(CB.muted))),
+            if ((c['address'] ?? '').toString().isNotEmpty) Text(c['address'], style: const TextStyle(fontSize: 12, color: Color(CB.muted))),
+            if (offDay != null) Padding(padding: const EdgeInsets.only(top: 6), child: Align(alignment: Alignment.centerLeft, child: Pill('Off-day booking ${offDay!['ref']} · ${offDay!['qty']} × 19L', const Color(CB.purple)))),
+            const SizedBox(height: 6),
+            InfoRow(water >= 0 ? 'Water due' : 'Water advance', pkr(water), color: dueColor(water)),
+            InfoRow(deposit >= 0 ? 'Deposit due' : 'Deposit refundable', pkr(deposit), color: dueColor(deposit)),
+            const Divider(height: 7, color: Color(CB.divider)),
+            InfoRow('Total due before this delivery', pkr((water > 0 ? water : 0) + (deposit > 0 ? deposit : 0)), bold: true),
+            if (c['creditLimit'] != null) InfoRow('Credit limit', pkr(c['creditLimit'])),
+            InfoRow('Bottles on rent', '${figure('bottles')} × 19L'),
+          ]),
+        ),
+        gap,
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            BottleEntry(
+              r19: r19, r13: r13, empties: empties,
+              on19: (v) => setState(() => r19 = v),
+              on13: (v) => setState(() => r13 = v),
+              onEmpties: (v) => setState(() => empties = v),
+              price19: prices['R19'], price13: prices['R13'],
+              canDeliver: !deactivated,
+            ),
+            if (b != null && !deactivated) ...[
+              const SizedBox(height: 9),
+              InfoRow('This delivery', pkr(b), size: 14),
+              const SizedBox(height: 9),
+              const Divider(height: 1, color: Color(CB.divider)),
+            ],
+            const SizedBox(height: 10),
+            const Text('Cash goes to the water bill first, then the deposit, then an advance.', style: TextStyle(color: Color(CB.muted), fontSize: 12)),
+            CashField(controller: cash, onSubmitted: save),
+          ]),
+        ),
+        gap,
+        FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(48, 54)), onPressed: busy ? null : save, child: Text(busy ? 'Saving…' : 'Save')),
+        if (widget.stop != null && widget.stop!['status'] == 'pending') ...[
+          gap,
+          OutlinedButton(onPressed: busy ? null : notDelivered, style: OutlinedButton.styleFrom(foregroundColor: const Color(CB.red), side: const BorderSide(color: Color(CB.red))), child: const Text('Not delivered')),
+        ],
       ]),
     );
   }
