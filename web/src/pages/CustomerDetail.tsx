@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { Button, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Modal } from '@mantine/core';
+import { Button, Group, NumberInput, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Modal } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { api, patch, post } from '../api';
+import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { dateLabel, depositText, pkr, signed, timeLabel, todayPk, waterText } from '../format';
 import { Card, Empty, Page, Stat, StatusBadge, confirmAction, downloadCsv, fail, ok } from '../components/ui';
 import TemporaryPassword, { TempPassword } from '../components/TemporaryPassword';
 import MoveBalance from '../components/MoveBalance';
-import { STATUS, salesOptions } from './Customers';
+import CustomerForm from '../components/CustomerForm';
+import { useProductCode } from '../components/codes';
+import { STATUS } from './Customers';
 
 export default function CustomerDetail() {
   const { id } = useParams();
@@ -25,10 +27,10 @@ export default function CustomerDetail() {
   const [moving, setMoving] = useState(false);
   const [pricing, setPricing] = useState(false);
   const [discounting, setDiscounting] = useState(false);
-  const [limits, setLimits] = useState(false);
+  const code = useProductCode();
   const [details, setDetails] = useState(false);
   const [temp, setTemp] = useState<TempPassword | null>(null);
-  const refresh = () => ['customer', 'stmt', 'bottles', 'cprices', 'cdisc', 'cpoints'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
+  const refresh = () => (qc.invalidateQueries({ queryKey: ['customers'] }), ['customer', 'stmt', 'bottles', 'cprices', 'cdisc', 'cpoints'].forEach((k) => qc.invalidateQueries({ queryKey: [k, id] })));
   if (!c.data) return null;
   const x = c.data, s = STATUS[x.status];
   const dep = bt.data;
@@ -39,12 +41,11 @@ export default function CustomerDetail() {
   }, signIn !== 'none');
   return (
     <Page title={`${x.name} · ${x.number}`} actions={<Group>
-      {(owner || me!.role === 'ADMIN') && <Button onClick={() => setMoving(true)}>Move balance</Button>}
-      {owner && <Button variant="default" onClick={() => setDetails(true)}>Edit details</Button>}
+      {(owner || (me!.role === 'ADMIN' && !x.area?.isMaster)) && <Button onClick={() => setMoving(true)}>Move balance</Button>}
+      {owner && <Button variant="default" onClick={() => setDetails(true)}>Edit</Button>}
       {owner && <Button variant="default" onClick={() => setPricing(true)}>Change prices</Button>}
-      {owner && <Button variant="default" onClick={() => setLimits(true)}>Change limits</Button>}
       {owner && x.status !== 'REJECTED' && <Button variant="default" onClick={newPassword}>{signIn === 'none' ? 'Create password' : 'Reset password'}</Button>}
-      {x.status === 'ACTIVE' && me!.role === 'ADMIN' && <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Request deactivation?', <Stack><Text size="sm">The owner approves it in Approvals.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Send request', () => act('request-deactivation', 'Deactivation requested.', { reason: why })); }}>Request deactivation</Button>}
+      {x.status === 'ACTIVE' && me!.role === 'ADMIN' && !x.area?.isMaster && <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Request deactivation?', <Stack><Text size="sm">The owner approves it in Approvals.</Text><TextInput label="Reason" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Send request', () => act('request-deactivation', 'Deactivation requested.', { reason: why })); }}>Request deactivation</Button>}
       {owner && ['ACTIVE', 'DEACTIVATION_REQUESTED'].includes(x.status) && <Button color="red" variant="light" onClick={() => confirmAction('Deactivate ' + x.name + '?', 'Deliveries stop. Payments and bottle returns are still allowed.', 'Deactivate', () => act('deactivate', x.name + ' deactivated.'))}>Deactivate</Button>}
       {owner && x.status === 'DEACTIVATED' && <Button variant="default" onClick={() => act('reactivate', x.name + ' is active again.')}>Reactivate</Button>}
       {owner && x.status === 'REJECTED' && <Button variant="default" onClick={() => act('review-again', x.name + ' is waiting for approval again.')}>Review again</Button>}
@@ -81,15 +82,15 @@ export default function CustomerDetail() {
         </Tabs.Panel>
         <Tabs.Panel value="prices" pt="md">
           <Card><Text fw={600} mb="xs">Current prices</Text>
-            <Group>{Object.entries(pr.data?.current ?? {}).map(([k, v]: any) => <StatusBadge key={k} color="teal">{k}: {pkr(v)}</StatusBadge>)}</Group>
+            <Group>{Object.entries(pr.data?.current ?? {}).map(([k, v]: any) => <StatusBadge key={k} color="teal">{code(k)}: {pkr(v)}</StatusBadge>)}</Group>
             <Table mt="md"><Table.Thead><Table.Tr><Table.Th>Effective from</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Price</Table.Th><Table.Th>Reason</Table.Th></Table.Tr></Table.Thead>
-              <Table.Tbody>{(pr.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{h.productId}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td><Table.Td>{h.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
+              <Table.Tbody>{(pr.data?.history ?? []).map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{code(h.productId)}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td><Table.Td>{h.reason}</Table.Td></Table.Tr>)}</Table.Tbody></Table>
           </Card>
         </Tabs.Panel>
         <Tabs.Panel value="discounts" pt="md">
           <Card><Group justify="space-between" mb="xs"><Text fw={600}>Off the branch's counter price, per refill</Text>{owner && <Button size="xs" variant="default" onClick={() => setDiscounting(true)}>Change discount</Button>}</Group>
-            {Object.values(off.data?.current ?? {}).some(Boolean) ? <Group>{Object.entries(off.data.current).filter(([, v]) => v).map(([k, v]: any) => <StatusBadge key={k} color="teal">{k}: {pkr(v)} off</StatusBadge>)}</Group> : <Text size="sm" c="dimmed">No discount. He pays the counter price at the branch.</Text>}
-            {!!off.data?.history.length && <Table mt="md"><Table.Thead><Table.Tr><Table.Th>Effective from</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Discount</Table.Th></Table.Tr></Table.Thead><Table.Tbody>{off.data.history.map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{h.productId}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>}
+            {Object.values(off.data?.current ?? {}).some(Boolean) ? <Group>{Object.entries(off.data.current).filter(([, v]) => v).map(([k, v]: any) => <StatusBadge key={k} color="teal">{code(k)}: {pkr(v)} off</StatusBadge>)}</Group> : <Text size="sm" c="dimmed">No discount. He pays the counter price at the branch.</Text>}
+            {!!off.data?.history.length && <Table mt="md"><Table.Thead><Table.Tr><Table.Th>Effective from</Table.Th><Table.Th>Product</Table.Th><Table.Th ta="right">Discount</Table.Th></Table.Tr></Table.Thead><Table.Tbody>{off.data.history.map((h: any, i: number) => <Table.Tr key={i}><Table.Td>{dateLabel(h.effectiveFrom)}</Table.Td><Table.Td>{code(h.productId)}</Table.Td><Table.Td ta="right">{pkr(h.price)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>}
           </Card>
         </Tabs.Panel>
         <Tabs.Panel value="points" pt="md"><Card>
@@ -102,49 +103,20 @@ export default function CustomerDetail() {
       {moving && <MoveBalance customer={x} onClose={() => { setMoving(false); refresh(); }} />}
       {pricing && <PriceChange id={id!} current={pr.data?.current ?? {}} onClose={() => { setPricing(false); refresh(); }} />}
       {discounting && <PriceChange id={id!} discount current={{ R19: 0, R13: 0, OPEN: 0, ...(off.data?.current ?? {}) }} onClose={() => { setDiscounting(false); refresh(); }} />}
-      {details && <Details x={x} onClose={() => { setDetails(false); refresh(); }} />}
-      {limits && <Limits x={x} onClose={() => { setLimits(false); refresh(); }} />}
+      {details && <CustomerForm id={id} onClose={() => setDetails(false)} />}
     </Page>
   );
 }
 
-function Details({ x, onClose }: { x: any; onClose: () => void }) {
-  const areas = useQuery({ queryKey: ['areas'], queryFn: () => api<any[]>('/setup/areas') });
-  const people = useQuery({ queryKey: ['sales-people'], queryFn: () => api<any[]>('/setup/sales-people') });
-  const [f, setF] = useState({ name: x.name, address: x.address ?? '', idn: x.idn ?? '', areaId: x.area?.id ?? null, salesPersonId: x.salesPerson?.id ?? null });
-  return (
-    <Modal opened onClose={onClose} title="Edit details"><Stack>
-      <TextInput label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.currentTarget.value })} />
-      <TextInput label="Address" value={f.address} onChange={(e) => setF({ ...f, address: e.currentTarget.value })} />
-      <TextInput label="IDN" value={f.idn} onChange={(e) => setF({ ...f, idn: e.currentTarget.value })} />
-      <Select label="Service area" description="Prices stay as they are." allowDeselect={false} value={f.areaId} onChange={(v) => setF({ ...f, areaId: v })} data={(areas.data ?? []).map((a) => ({ value: a.id, label: a.name }))} />
-      <Select label="Sales person" placeholder="Not set" clearable value={f.salesPersonId} onChange={(v) => setF({ ...f, salesPersonId: v })} data={salesOptions(people.data ?? [], f.salesPersonId)} />
-      <Group><Button onClick={async () => { try { await patch('/customers/' + x.id, { ...f, areaId: f.areaId ?? undefined }); ok('Saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
-    </Stack></Modal>
-  );
-}
-
-/** Credit limit: no sale above it. Extra at the branch: how much over the bill the counter may take. */
-function Limits({ x, onClose }: { x: any; onClose: () => void }) {
-  const [credit, setCredit] = useState<number>(x.creditLimit);
-  const [extra, setExtra] = useState<number>(x.overpayLimit);
-  return (
-    <Modal opened onClose={onClose} title="Change this customer's limits"><Stack>
-      <NumberInput label="Credit limit (PKR)" description="No branch sale while he owes more than this." min={0} value={credit} onChange={(v) => setCredit(Number(v) || 0)} />
-      <NumberInput label="Extra cash the branch may take (PKR)" description="Over and above the bill. It is kept as his advance." min={0} value={extra} onChange={(v) => setExtra(Number(v) || 0)} />
-      <Group><Button onClick={async () => { try { await patch('/customers/' + x.id, { creditLimit: credit, overpayLimit: extra }); ok('Limits saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
-    </Stack></Modal>
-  );
-}
-
 function PriceChange({ id, current, onClose, discount = false }: { id: string; current: Record<string, number>; onClose: () => void; discount?: boolean }) {
+  const code = useProductCode();
   const [prices, setPrices] = useState<Record<string, number>>(current);
   const [from, setFrom] = useState(todayPk());
   const [reason, setReason] = useState('');
   return (
     <Modal opened onClose={onClose} title={discount ? "Change this customer's branch discount" : "Change this customer's prices"} size="lg">
       <Stack>
-        <SimpleGrid cols={{ base: 2, sm: 3 }}>{Object.entries(prices).map(([k, v]) => <NumberInput key={k} label={discount ? k + ', PKR off' : k === 'DEP' ? 'Deposit / bottle' : k} value={v} min={0} onChange={(n) => setPrices({ ...prices, [k]: Number(n) || 0 })} />)}</SimpleGrid>
+        <SimpleGrid cols={{ base: 2, sm: 3 }}>{Object.entries(prices).map(([k, v]) => <NumberInput key={k} label={discount ? code(k) + ', PKR off' : k === 'DEP' ? 'Deposit / bottle' : code(k)} value={v} min={0} onChange={(n) => setPrices({ ...prices, [k]: Number(n) || 0 })} />)}</SimpleGrid>
         <Group grow><TextInput type="date" label="Effective from" value={from} onChange={(e) => setFrom(e.currentTarget.value)} /><TextInput label="Reason" value={reason} onChange={(e) => setReason(e.currentTarget.value)} /></Group>
         <Text size="xs" c="dimmed">{discount ? "Taken off the branch's counter price when he refills there. Deliveries keep his own prices." : 'Bottles already with the customer keep the deposit rate of the day they went out.'}</Text>
         <Group><Button onClick={async () => { const changed = Object.fromEntries(Object.entries(prices).filter(([k, v]) => current[k] !== v)); if (!Object.keys(changed).length) return onClose(); try { await post(`/customers/${id}/${discount ? 'discounts' : 'prices'}`, { effectiveFrom: from, prices: changed, reason }); ok(discount ? 'Discount saved.' : 'Prices saved.'); onClose(); } catch (e) { fail(e); } }}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>

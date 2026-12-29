@@ -34,7 +34,7 @@ export default function DayClose() {
   const last = (x: any) => (x ? `${dateLabel(x.date)}, closed ${dateLabel(x.at)} ${timeLabel(x.at)}` : 'No day closed yet');
   const when = date === today ? 'Today' : dateLabel(date);
   return (
-    <Page title="Day close" actions={<Group align="flex-end"><TextInput type="date" label="Day" value={date} max={today} onChange={(e) => setParams(e.currentTarget.value && e.currentTarget.value !== today ? { date: e.currentTarget.value } : {}, { replace: true })} />{owner && <Button variant="default" component={Link} to="/audit">Audit trail</Button>}</Group>}>
+    <Page title="Day close" actions={<Group align="flex-end"><TextInput type="date" label="Day" value={date} max={today} onChange={(e) => setParams(e.currentTarget.value && e.currentTarget.value !== today ? { date: e.currentTarget.value } : {}, { replace: true })} />{!accountant && <Button variant="default" component={Link} to="/audit">Audit trail</Button>}</Group>}>
       <Card><Group justify="space-between" align="flex-start">
         <div><Text fw={700}>{me!.name}</Text><Text size="sm" c="dimmed">Last day closed: {last(d.last)}</Text>{d.mine?.reopenReason && !d.mine.closed && <Text size="sm" c="orange.8">Reopened by the owner: {d.mine.reopenReason}</Text>}</div>
         <Stack gap={4} align="flex-end"><Text size="sm">{when}</Text>{d.mine?.closed ? <StatusBadge color="green">Closed {timeLabel(d.mine.closedAt)}</StatusBadge> : <StatusBadge color="orange">Open</StatusBadge>}</Stack>

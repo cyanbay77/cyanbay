@@ -2,7 +2,7 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../common/prisma.service';
 import { CurrentActor, Roles } from '../common/decorators';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
 import { todayPk, toDbDate } from '../common/dates';
 import { DeliveriesService } from '../deliveries/deliveries.service';
 import { ManagementService } from '../reports/management.service';
@@ -16,11 +16,11 @@ export class DashboardController {
 
   @Get() @Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
   async get(@CurrentActor() a: Actor) {
-    const owner = a.role === 'OWNER';
+    const owner = a.role === 'OWNER', all = canViewAll(a);
     const bal = await this.prisma.$queryRaw<{ code: string; balance: bigint }[]>`SELECT code, balance FROM account_balances WHERE code LIKE 'cash:%' OR code IN ('jazz','bank','noqr')`;
     const b = (code: string) => Number(bal.find((x) => x.code === code)?.balance ?? 0);
     const users = await this.prisma.user.findMany({ where: { active: true }, include: { branch: true }, orderBy: [{ role: 'asc' }, { name: 'asc' }] });
-    const cash = users.filter((u) => u.role !== 'ACCOUNTANT' && (owner || (u.role !== 'OWNER' && !u.branch?.isMaster))).map((u) => ({ userId: u.id, name: u.name, role: u.role, branch: u.branch?.name ?? null, cash: b('cash:' + u.id) }));
+    const cash = users.filter((u) => u.role !== 'ACCOUNTANT' && (all || (u.role !== 'OWNER' && !u.branch?.isMaster))).map((u) => ({ userId: u.id, name: u.name, role: u.role, branch: u.branch?.name ?? null, cash: b('cash:' + u.id) }));
     if (a.role === 'ACCOUNTANT') return { jazz: b('jazz'), bank: b('bank'), paymentNotices: await this.prisma.paymentNotice.count({ where: { status: 'OPEN' } }), handovers: await this.prisma.handover.count({ where: { status: 'OPEN', toAccount: { not: null } } }) };
     const today = todayPk();
     const route = await this.deliveries.route(a, today);
@@ -36,7 +36,7 @@ export class DashboardController {
     const storeOrders = await this.prisma.storeOrder.count({ where: { status: 'OPEN' } });
     const txToday = await this.prisma.transaction.findMany({ where: { postingDate: toDbDate(today), status: 'POSTED', method: 'cash', type: { in: ['sale', 'payment', 'counterSale', 'bottleSale', 'noqrSale', 'rental'] } } });
     return {
-      date: today, cash, ...(owner ? { jazz: b('jazz'), bank: b('bank') } : {}), noqrCash: -b('noqr'),
+      date: today, cash, ...(all ? { jazz: b('jazz'), bank: b('bank') } : {}), noqrCash: -b('noqr'),
       approvals: { customers, returns, noqr, handovers, moves, deactivations: deact, complaints, total: customers + returns + noqr + handovers + moves + deact + complaints }, storeOrders, notifications: (await this.management.notifications(a)).unread,
       today: { stops: route.stops.length, delivered: route.stops.filter((s) => s.status === 'delivered').length, pending: route.stops.filter((s) => s.status === 'pending').length, notDelivered: route.stops.filter((s) => s.status === 'not-delivered').length, cashCollected: txToday.reduce((s, t) => s + (t.amount ?? 0), 0) },
     };

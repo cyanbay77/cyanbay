@@ -88,7 +88,7 @@ describe('Phase 1: foundation', () => {
     rider = (await http.post('/auth/otp/verify').send({ audience: 'staff', phone: '03003334444', code: lastCode('03003334444'), newPassword: 'rider-pass' }).expect(200)).body.accessToken;
     await http.post('/users').set(auth(admin)).send({ name: 'X', phone: '03009999999', role: 'RIDER' }).expect(403);
     const list = await http.get('/users').set(auth(admin)).expect(200);
-    expect(list.body.find((u: any) => u.role === 'OWNER')).toBeUndefined();
+    expect(list.body.find((u: any) => u.role === 'OWNER')).toBeDefined();
     expect(await prisma.account.findUnique({ where: { code: 'cash:' + riderId } })).toBeTruthy();
   });
 
@@ -97,7 +97,8 @@ describe('Phase 1: foundation', () => {
     const areas = await http.get('/setup/areas').set(auth(admin)).expect(200);
     expect(areas.body.map((a: any) => a.id)).toEqual(['A', 'B']);
     const branches = await http.get('/setup/branches').set(auth(admin)).expect(200);
-    expect(branches.body.find((b: any) => b.id === 'MB')).toBeUndefined(); // Master branch is owner-only
+    expect(branches.body.find((b: any) => b.id === 'MB')).toBeDefined(); // the admin sees the Master branch too
+    expect((await http.get('/setup/branches').set(auth(rider)).expect(200)).body.find((b: any) => b.id === 'MB')).toBeUndefined();
     await http.post('/setup/areas/A/prices').set(auth(admin)).send({ effectiveFrom: tomorrow, prices: { R19: 160 } }).expect(403);
     await http.post('/setup/areas/A/prices').set(auth(owner)).send({ effectiveFrom: '2020-01-01', prices: { R19: 160 } }).expect(400);
     const p = await http.post('/setup/areas/A/prices').set(auth(owner)).send({ effectiveFrom: tomorrow, prices: { R19: 160 } }).expect(201);
@@ -183,7 +184,7 @@ describe('Phase 1: foundation', () => {
   });
 
   it('ledger access follows the visibility rules', async () => {
-    await http.get('/ledger/accounts/jazz').set(auth(admin)).expect(403);
+    await http.get('/ledger/accounts/jazz').set(auth(admin)).expect(200);
     await http.get('/ledger/accounts/cash:' + riderId).set(auth(admin)).expect(200);
     await http.get('/ledger/accounts/cash:' + adminId).set(auth(rider)).expect(403);
     await http.get('/ledger/accounts/cash:' + riderId).set(auth(rider)).expect(200);

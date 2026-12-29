@@ -22,8 +22,6 @@ import Store from './pages/Store';
 import Reports from './pages/Reports';
 import NotificationsPage from './pages/Notifications';
 import Register from './pages/Register';
-import Litres from './pages/Litres';
-import { CashFlow, ProfitLoss } from './pages/Finance';
 import Riders from './pages/Riders';
 import MapPage from './pages/MapPage';
 import BranchApp from './branch/BranchApp';
@@ -33,10 +31,7 @@ type Item = { to: string; label: string; roles: Me['role'][]; badge?: 'approvals
 const NAV: Item[] = [
   { to: '/', label: 'Dashboard', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/notifications', label: 'Notifications', roles: ['OWNER', 'ADMIN'], badge: 'notices' },
-  { to: '/register', label: 'Register', roles: ['OWNER'] },
-  { to: '/cash-flow', label: 'Cash flow', roles: ['OWNER'] },
-  { to: '/profit-loss', label: 'Profit & loss', roles: ['OWNER'] },
-  { to: '/litres', label: 'Litres sold', roles: ['OWNER', 'ADMIN'] },
+  { to: '/register', label: 'Register', roles: ['OWNER', 'ADMIN'] },
   { to: '/riders', label: 'Rider activity', roles: ['OWNER', 'ADMIN'] },
   { to: '/today', label: "Today's activity", roles: ['OWNER', 'ADMIN'] },
   { to: '/approvals', label: 'Approvals', roles: ['OWNER', 'ADMIN'], badge: 'approvals' },
@@ -47,10 +42,10 @@ const NAV: Item[] = [
   { to: '/ledgers', label: 'Ledgers', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/handovers', label: 'Handovers', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/stock', label: 'Stock', roles: ['OWNER', 'ADMIN'] },
-  { to: '/bank', label: 'JazzCash & bank', roles: ['OWNER', 'ACCOUNTANT'] },
+  { to: '/bank', label: 'JazzCash & bank', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
   { to: '/day-close', label: 'Day close', roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'] },
-  { to: '/setup', label: 'Setup', roles: ['OWNER'] },
-  { to: '/audit', label: 'Audit trail', roles: ['OWNER'] },
+  { to: '/setup', label: 'Setup', roles: ['OWNER', 'ADMIN'] },
+  { to: '/audit', label: 'Audit trail', roles: ['OWNER', 'ADMIN'] },
 ];
 
 export default function App() {
@@ -104,13 +99,10 @@ function BackOffice({ me }: { me: Me }) {
           <Route path="/map" element={<MapPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/litres" element={<Litres />} />
-          <Route path="/profit-loss" element={<ProfitLoss />} />
-          <Route path="/cash-flow" element={<CashFlow />} />
           <Route path="/riders" element={<Riders />} />
-          <Route path="/reports/pnl" element={<Navigate to="/profit-loss" replace />} />
-          <Route path="/reports/cashflow" element={<Navigate to="/cash-flow" replace />} />
-          <Route path="/reports/water" element={<Navigate to="/litres" replace />} />
+          <Route path="/profit-loss" element={<Navigate to="/reports/pnl" replace />} />
+          <Route path="/cash-flow" element={<Navigate to="/reports/cashflow" replace />} />
+          <Route path="/litres" element={<Navigate to="/reports/water" replace />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/reports/:tab" element={<Reports />} />
           <Route path="*" element={<Navigate to="/" />} />

@@ -2,16 +2,18 @@ import { useState } from 'react';
 import { Button, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
+import { useAuth } from '../auth';
 import { pkr, todayPk } from '../format';
 import { Card, Empty, Page, Stat, confirmAction, fail, ok } from '../components/ui';
 import { custLabel, dateLabel } from '../format';
 import CustomerPicker from '../components/CustomerPicker';
 
-/** Accountant / owner: JazzCash and bank receipts, expenses and transfers to the owner. */
+/** Accountant / owner: JazzCash and bank receipts, expenses and transfers to the owner. The admin only looks. */
 export default function Bank() {
   const qc = useQueryClient();
+  const can = useAuth().me!.role !== 'ADMIN';
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<any[]>('/ledger/accounts') });
-  const cats = useQuery({ queryKey: ['exp-cats'], queryFn: () => api<any[]>('/expense-categories') });
+  const cats = useQuery({ queryKey: ['exp-cats'], queryFn: () => api<any[]>('/expense-categories'), enabled: can });
   const [acc, setAcc] = useState('jazz');
   const [kind, setKind] = useState('receipt');
   const [amount, setAmount] = useState<number>(0);
@@ -31,9 +33,9 @@ export default function Bank() {
   }, false);
   return (
     <Page title="JazzCash & bank">
-      <SimpleGrid cols={{ base: 1, sm: 2 }}><Stat label="JazzCash" value={pkr(bal('jazz'))} /><Stat label="Bank" value={pkr(bal('bank'))} /></SimpleGrid>
-      <Notices />
-      <Card>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}><Stat label="JazzCash" value={pkr(bal('jazz'))} link="Open ledger" to="/ledgers?code=jazz" /><Stat label="Bank" value={pkr(bal('bank'))} link="Open ledger" to="/ledgers?code=bank" /></SimpleGrid>
+      <Notices can={can} />
+      {can && <Card>
         <Stack>
           <Group wrap="wrap">
             <SegmentedControl value={acc} onChange={setAcc} data={[{ value: 'jazz', label: 'JazzCash' }, { value: 'bank', label: 'Bank' }]} />
@@ -50,13 +52,13 @@ export default function Bank() {
           <TextInput label="Note" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
           <Group><Button onClick={save} disabled={!amount}>Save</Button></Group>
         </Stack>
-      </Card>
+      </Card>}
     </Page>
   );
 }
 
 /** Payments customers say they made in the app: confirm (posts it with the usual split) or not received (customer is told). */
-function Notices() {
+function Notices({ can }: { can: boolean }) {
   const qc = useQueryClient();
   const { data = [] } = useQuery({ queryKey: ['notices'], queryFn: () => api<any[]>('/payment-notices') });
   const done = () => { qc.invalidateQueries({ queryKey: ['notices'] }); qc.invalidateQueries({ queryKey: ['accounts'] }); };
@@ -67,10 +69,10 @@ function Notices() {
         {data.map((n) => (
           <Group key={n.id} justify="space-between" wrap="wrap">
             <div><Text fw={600}>{custLabel(n.customer)}</Text><Text size="sm">{pkr(n.amount)} by {n.method === 'jazz' ? 'JazzCash' : 'bank transfer'} on {dateLabel(n.paidOn)}{n.reference ? ' · ' + n.reference : ''}</Text></div>
-            <Group>
+            {!can ? <Text size="sm" c="orange">Waiting for the accountant</Text> : <Group>
               <Button onClick={() => confirmAction('Confirm this payment?', `${pkr(n.amount)} is posted to ${n.method === 'jazz' ? 'JazzCash' : 'bank'} for ${n.customer.name} (water bill first, then deposit).`, 'Confirm', async () => { try { await post(`/payment-notices/${n.id}/confirm`); ok('Payment posted.'); done(); } catch (e) { fail(e); } }, false)}>Received</Button>
               <Button color="red" variant="light" onClick={() => { let note = ''; confirmAction('Mark as not received?', <Stack><Text size="sm">The customer is told to check the details.</Text><TextInput label="Note" onChange={(e) => (note = e.currentTarget.value)} /></Stack>, 'Not received', async () => { try { await post(`/payment-notices/${n.id}/not-received`, { note }); ok('Customer told.'); done(); } catch (e) { fail(e); } }); }}>Not received</Button>
-            </Group>
+            </Group>}
           </Group>))}
         {!data.length && <Empty>No payment notices waiting.</Empty>}
       </Stack>

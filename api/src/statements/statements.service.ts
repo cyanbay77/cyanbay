@@ -1,3 +1,4 @@
+import { noteCodes } from '../setup/products';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { Actor } from '../common/auth.types';
@@ -60,8 +61,9 @@ export class StatementsService {
           include: { transaction: true },
         })
       : [];
+    const shown = await noteCodes(this.prisma);
     const meta = (t: { id: string; ref: string; type: string; note: string | null; method: string | null; createdAt: Date }): TxMeta =>
-      ({ id: t.id, ref: t.ref, type: t.type, note: t.note, method: t.method, createdAt: t.createdAt });
+      ({ id: t.id, ref: t.ref, type: t.type, note: shown(t.note, t.type), method: t.method, createdAt: t.createdAt });
     const ledger: LedgerPiece[] = lines.map((l) => ({
       account: l.accountId === ar?.id ? 'water' : 'deposit',
       debit: l.debit,

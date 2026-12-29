@@ -4,8 +4,8 @@ Owner, admin and accountant on a computer; branch reps on a phone-sized layout.
 
 | Role | Pages |
 |---|---|
-| Owner | Dashboard, Notifications (off-day bookings), Register, Cash flow, Profit & loss, Litres sold, Rider activity (and corrections), Today's activity, Approvals, Customers, Store orders, Map, Reports (all), Ledgers, Handovers (cash and stock), Stock (add, hand over, correct), JazzCash & bank, Day close (and reopen; branch reps' counts), Setup (service areas and prices, products, store items, loyalty points, banners, branches, staff, sales people, expense categories, rider entries, data check), Audit trail |
-| Admin | Dashboard, Notifications, Litres sold, Rider activity (and corrections), Today's activity, Approvals, Customers, Store orders, Map, Reports (branches, service areas, customer balances, segments, delivery plan, deactivated customers), Ledgers (no Master branch, no JazzCash/bank), Handovers (hand cash to the owner, stock to branches), Stock, Day close |
+| Owner | Dashboard, Notifications (off-day bookings), Register, Rider activity (and corrections), Today's activity, Approvals, Customers, Store orders, Map, Reports (all), Ledgers, Handovers (cash and stock), Stock (add, hand over, correct), JazzCash & bank, Day close (and reopen; branch reps' counts), Setup (service areas and prices, products, store items, loyalty points, banners, branches, staff, sales people, expense categories, rider entries, data check), Audit trail |
+| Admin | Every page the owner sees, including finances and the Master branch. Register, Ledgers, JazzCash & bank, Setup and Audit trail are view-only. The admin can still add customers for approval, request balance moves and deactivations, correct rider entries, handle approvals such as bottle returns and no-QR sales, hand cash to the owner and stock to branches, and close their own day. |
 | Accountant | Dashboard (JazzCash, bank), Handovers (confirm branch deposits), JazzCash & bank entries, Ledgers (JazzCash, bank), Day close (must match statements) |
 | Branch rep (phone) | Home (water refill, sell bottles, collect cash, rent out, receive back, expense), Actions (today's entries with corrections, my ledger: cash and inventory, handover, close day), Store, Profile |
 
@@ -37,14 +37,14 @@ Demo data: in `api/`, on an empty seeded database with the API running, `npm run
 
 ## Reports (Phase 5)
 
-All by posting date, Pakistan dates, with CSV export. The admin's reports leave out the Master branch.
+All by posting date, Pakistan dates, with CSV export. The admin sees the same reports as the owner.
 
 | Report | Who | What |
 |---|---|---|
 | Month-end | Owner | Checklist (open days, returns, no-QR, balance moves, handovers must clear; notices, store orders, complaints for information), month's P&L, trial balance |
-| Profit & loss (own page) | Owner | 12 months, latest first: sales and expenses open to their accounts, an account opens its ledger |
-| Cash flow (own page) | Owner | 12 months, latest first: opening and closing per holder, money in and out down to the customer or category |
-| Litres sold (own page) | Owner, admin | Daily, weekly or monthly chart and breakdown by branch, area and bottle type; system vs meter |
+| Profit & loss | Owner | 12 months, latest first: sales and expenses open to their accounts, an account opens its ledger |
+| Cash flow | Owner | 12 months, latest first: opening and closing per holder, money in and out down to the customer or category |
+| Litres sold | Owner, admin | Daily, weekly or monthly chart and breakdown by branch, area and bottle type; system vs meter |
 | Delivery plan | Owner, admin | Stops for a day per area and rider, printable |
 | Deactivated customers | Owner, admin | Bottles still with them, balance, when, by whom and why |
 | Branches | Owner, admin | Revenue, expenses, litres, cash held, customers, bottles out per branch |

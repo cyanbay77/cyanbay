@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsObject, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 import { PrismaService } from '../common/prisma.service';
 import { CurrentActor, Roles } from '../common/decorators';
-import { Actor, closeRoleFor } from '../common/auth.types';
+import { Actor, canViewAll, closeRoleFor } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { LedgerService } from '../ledger/ledger.service';
@@ -44,7 +44,7 @@ export class DayCloseController {
     for (const r of visible) {
       const last = await this.prisma.dayClose.findFirst({ where: { role: r.role, date: toDbDate(d) }, orderBy: { closedAt: 'desc' } });
       rows.push({ role: r.role, name: r.name, closed: !!last && !last.reopenedAt, closedAt: last?.closedAt ?? null, reopenedAt: last?.reopenedAt ?? null, reopenReason: last?.reopenReason ?? null, mine: r.role === mine,
-        counts: last && !last.reopenedAt && (r.role === mine || a.role === 'OWNER' || r.role.startsWith('rep:')) ? last.counts : null });
+        counts: last && !last.reopenedAt && (r.role === mine || canViewAll(a) || r.role.startsWith('rep:')) ? last.counts : null });
     }
     return { date: d, rows };
   }

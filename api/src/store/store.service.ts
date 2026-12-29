@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
+import { lockFor } from '../common/lock';
+import { codeFor } from '../common/codes';
 import { Actor } from '../common/auth.types';
 import { fromDbDate, todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
@@ -23,11 +25,17 @@ export class StoreService {
 
   items(all = false) { return this.prisma.storeItem.findMany({ where: all ? {} : { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }); }
 
-  async saveItem(actor: Actor, id: string | null, d: { name?: string; description?: string; pay?: string; cashPrice?: number; points?: number; active?: boolean; sortOrder?: number }) {
+  async saveItem(actor: Actor, id: string | null, d: { code?: string; name?: string; description?: string; pay?: string; cashPrice?: number; points?: number; active?: boolean; sortOrder?: number }) {
     if (d.pay && !['both', 'cash', 'points'].includes(d.pay)) throw new BadRequestException('Pick how it can be paid.');
-    const it = id ? await this.prisma.storeItem.update({ where: { id }, data: d }) : await this.prisma.storeItem.create({ data: { name: d.name || 'New item', ...d } });
-    await this.audit.log(actor, id ? 'Store item changed' : 'Store item added', it.name);
-    return it;
+    return this.prisma.$transaction(async (db) => {
+      await lockFor(db, 'code:store');
+      const { code: typed, ...rest } = d;
+      const taken = typed ? await db.storeItem.findUnique({ where: { code: typed } }) : null;
+      if (taken && taken.id !== id) throw new BadRequestException(`There is already a store item with the code ${typed}.`);
+      const it = id ? await db.storeItem.update({ where: { id }, data: { ...rest, code: typed ?? undefined } }) : await db.storeItem.create({ data: { name: d.name || 'New item', ...rest, code: await codeFor(db, 'store', typed) } });
+      await this.audit.log(actor, id ? 'Store item changed' : 'Store item added', `${it.code} · ${it.name}`, null, {}, db);
+      return it;
+    });
   }
 
   /** Only an item nobody has ordered can be deleted; the others are switched off so old orders keep it. */

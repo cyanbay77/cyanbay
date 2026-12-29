@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
-import { Actor } from '../common/auth.types';
+import { Actor, canViewAll } from '../common/auth.types';
 import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { BottlesService } from '../bottles/bottles.service';
@@ -44,17 +44,18 @@ export function range(from?: string, to?: string) {
 
 /**
  * Reports and month-end. Everything is read from posted entries by posting date (Pakistan dates).
- * Owner sees every branch; the admin never sees the Master branch (its sales, cash or customers).
+ * The owner and the admin see every branch.
  */
 @Injectable()
 export class ReportsService {
   constructor(private prisma: PrismaService, private audit: AuditService, private bottles: BottlesService, private deliveries: DeliveriesService) {}
 
+  /** What a report covers: everything for the owner and the admin. */
   async scope(a: Actor) {
-    const owner = a.role === 'OWNER';
+    const all = canViewAll(a);
     const branches = await this.prisma.branch.findMany({ orderBy: [{ isMaster: 'desc' }, { name: 'asc' }] });
-    const visible = branches.filter((b) => owner || !b.isMaster);
-    return { owner, branches: visible, ids: new Set(visible.map((b) => b.id)) };
+    const visible = branches.filter((b) => all || !b.isMaster);
+    return { all, branches: visible, ids: new Set(visible.map((b) => b.id)) };
   }
 
   // ------------------------------------------------------------------ sold lines
@@ -111,7 +112,7 @@ export class ReportsService {
     const sc = await this.scope(a);
     if (q.branch && !sc.ids.has(q.branch)) throw new ForbiddenException();
     const group = q.group === 'month' ? 'month' : 'day';
-    const rows = (await this.sold(from, to)).filter((s) => s.branchId == null ? sc.owner : sc.ids.has(s.branchId)).filter((s) => !q.branch || s.branchId === q.branch);
+    const rows = (await this.sold(from, to)).filter((s) => s.branchId == null ? sc.all : sc.ids.has(s.branchId)).filter((s) => !q.branch || s.branchId === q.branch);
     const byPeriod = new Map<string, Figures>();
     const byChannel = new Map<Channel, Figures>(CHANNELS.map((c) => [c, zero()]));
     const byBranch = new Map<string, Figures>(sc.branches.map((b) => [b.id, zero()]));
@@ -308,7 +309,7 @@ export class ReportsService {
   async visibleCustomers(a: Actor, areaId?: string) {
     const sc = await this.scope(a);
     const cs = await this.prisma.customer.findMany({ where: { status: { in: ['ACTIVE', 'DEACTIVATION_REQUESTED', 'DEACTIVATED'] }, ...(areaId ? { areaId } : {}) }, include: { area: { include: { branch: true } } }, orderBy: { number: 'asc' } });
-    return cs.filter((c) => sc.owner || !c.area?.branch?.isMaster);
+    return cs.filter((c) => sc.all || !c.area?.branch?.isMaster);
   }
 
   async balances(a: Actor, q: { area?: string; asOf?: string }) {
@@ -533,12 +534,12 @@ export class ReportsService {
     });
     const unpinned = cs.filter((c) => c.pinLat == null && stops.has(c.id)).map((c) => ({ id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, area: c.area?.name ?? null }));
     const staff = (await this.prisma.staffLocation.findMany({ where: { status: { not: 'OFF' }, user: { active: true, role: 'BRANCH_REP' } }, include: { user: { include: { branch: true } } } }))
-      .filter((l) => a.role === 'OWNER' || !l.user.branch?.isMaster)
+      .filter((l) => canViewAll(a) || !l.user.branch?.isMaster)
       .map((l) => ({ id: l.userId, name: l.user.name, phone: l.user.phone, branch: l.user.branch?.name ?? null, status: l.status, lat: l.lat != null ? Number(l.lat) : null, lng: l.lng != null ? Number(l.lng) : null, at: l.updatedAt }));
     const live = date === todayPk();
     const riders = [];
     for (const u of await this.prisma.user.findMany({ where: { active: true, role: 'RIDER' }, include: { location: true, ridesAreas: true, branch: true }, orderBy: { name: 'asc' } })) {
-      if (a.role !== 'OWNER' && u.branch?.isMaster) continue;
+      if (!canViewAll(a) && u.branch?.isMaster) continue;
       if (q.area && !u.ridesAreas.some((x) => x.id === q.area)) continue;
       const loc = u.location && u.location.status !== 'OFF' ? u.location : null;
       let pending = 0, next: { id: string; name: string; number: string; lat: number; lng: number } | null = null;

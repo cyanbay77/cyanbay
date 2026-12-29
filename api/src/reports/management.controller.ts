@@ -7,7 +7,7 @@ import { ManagementService } from './management.service';
 
 class ReadDto { @IsOptional() @IsArray() @IsUUID('all', { each: true }) ids?: string[]; }
 
-/** Screens of the management web app. The register and the cash flow tree are owner-only; the admin's figures leave out the Master branch. */
+/** Screens of the management web app. The owner and the admin read all of them. */
 @ApiTags('management') @ApiBearerAuth()
 @Controller()
 export class ManagementController {
@@ -19,11 +19,11 @@ export class ManagementController {
   @Get('notifications') @Roles('OWNER', 'ADMIN') notifications(@CurrentActor() a: Actor) { return this.management.notifications(a); }
   @Post('notifications/read') @Roles('OWNER', 'ADMIN') read(@CurrentActor() a: Actor, @Body() d: ReadDto) { return this.management.markRead(a, d.ids); }
 
-  @Get('register') @Roles('OWNER') register(@Query() q: { from?: string; to?: string }) { return this.management.register(q); }
+  @Get('register') @Roles('OWNER', 'ADMIN') register(@Query() q: { from?: string; to?: string }) { return this.management.register(q); }
 
   @Get('reports/litres') @Roles('OWNER', 'ADMIN') litres(@CurrentActor() a: Actor, @Query() q: { from?: string; to?: string }) { return this.management.litres(a, q); }
   @Get('reports/meter-daily') @Roles('OWNER', 'ADMIN') meterDaily(@CurrentActor() a: Actor, @Query() q: { from?: string; to?: string }) { return this.management.meterDaily(a, q); }
-  @Get('reports/cash-tree') @Roles('OWNER') cashTree(@Query('to') to?: string) { return this.management.cashTree(to); }
+  @Get('reports/cash-tree') @Roles('OWNER', 'ADMIN') cashTree(@Query('to') to?: string) { return this.management.cashTree(to); }
   @Get('reports/delivery-plan') @Roles('OWNER', 'ADMIN') plan(@CurrentActor() a: Actor, @Query('date') date?: string) { return this.management.deliveryPlan(a, date); }
   @Get('reports/deactivated') @Roles('OWNER', 'ADMIN') deactivated(@CurrentActor() a: Actor) { return this.management.deactivated(a); }
 

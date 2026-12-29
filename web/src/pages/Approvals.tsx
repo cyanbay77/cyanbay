@@ -7,6 +7,7 @@ import { custLabel, dateLabel, depositText, pkr, timeLabel, waterText } from '..
 import { Card, Empty, Page, confirmAction, fail, ok } from '../components/ui';
 import CustomerPicker from '../components/CustomerPicker';
 import MoveBalance from '../components/MoveBalance';
+import { useProductCode } from '../components/codes';
 
 export default function Approvals() {
   const qc = useQueryClient();
@@ -61,11 +62,12 @@ export default function Approvals() {
 
 function NewCustomer({ c, owner, done }: { c: any; owner: boolean; done: () => void }) {
   const [open, setOpen] = useState(false);
+  const code = useProductCode();
   const areas = useQuery({ queryKey: ['areas'], queryFn: () => api<any[]>('/setup/areas'), enabled: open });
   const [area, setArea] = useState<string | null>(c.area?.id ?? null);
   const ap = useQuery({ queryKey: ['area-prices', area], queryFn: () => api(`/setup/areas/${area}/prices`), enabled: open && !!area });
   const [prices, setPrices] = useState<Record<string, number>>({});
-  const [limit, setLimit] = useState<number>(5000);
+  const [limit, setLimit] = useState<number>(c.creditLimit ?? 5000);
   const [bottles, setBottles] = useState<number>(0);
   useEffect(() => { if (ap.data) setPrices(ap.data.prices); }, [ap.data]);
   return (
@@ -79,7 +81,7 @@ function NewCustomer({ c, owner, done }: { c: any; owner: boolean; done: () => v
       {open && (
         <Stack mt="md">
           <Select label="Service area" data={(areas.data ?? []).map((a) => ({ value: a.id, label: `${a.name} (${a.branchName})` }))} value={area} onChange={setArea} />
-          <SimpleGrid cols={{ base: 2, sm: 5 }}>{Object.entries(prices).map(([k, v]) => <NumberInput key={k} label={k === 'DEP' ? 'Deposit / bottle' : k} value={v} min={0} onChange={(x) => setPrices({ ...prices, [k]: Number(x) || 0 })} />)}</SimpleGrid>
+          <SimpleGrid cols={{ base: 2, sm: 5 }}>{Object.entries(prices).map(([k, v]) => <NumberInput key={k} label={k === 'DEP' ? 'Deposit / bottle' : code(k)} value={v} min={0} onChange={(x) => setPrices({ ...prices, [k]: Number(x) || 0 })} />)}</SimpleGrid>
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <NumberInput label="Credit limit (PKR)" value={limit} min={0} onChange={(x) => setLimit(Number(x) || 0)} />
             <NumberInput label="19L bottles already with the customer" value={bottles} min={0} onChange={(x) => setBottles(Number(x) || 0)} />
@@ -127,10 +129,11 @@ function ReturnCard({ r, done }: { r: any; done: () => void }) {
 
 function NoQr({ n, done }: { n: any; done: () => void }) {
   const [cust, setCust] = useState<string | null>(null);
+  const code = useProductCode();
   const [sel, setSel] = useState<any>(null);
   return (
     <Card>
-      <Text fw={600}>{n.ref} · {(n.items || []).map((i: any) => `${i.qty} × ${i.productId}`).join(', ') || 'Cash only, no bottles'} · cash {pkr(n.cash)}</Text>
+      <Text fw={600}>{n.ref} · {(n.items || []).map((i: any) => `${i.qty} × ${code(i.productId)}`).join(', ') || 'Cash only, no bottles'} · cash {pkr(n.cash)}</Text>
       <Text size="sm" c="dimmed">{n.by} · {dateLabel(n.date)} {timeLabel(n.createdAt)} · given: {[n.given?.name, n.given?.phone].filter(Boolean).join(' · ') || 'no name or mobile'}{n.pin ? ` · pin ${n.pin.lat.toFixed(5)}, ${n.pin.lng.toFixed(5)}` : ''}</Text>
       <Group mt="sm" align="flex-end">
         <div style={{ flex: 1, minWidth: 260 }}><CustomerPicker value={cust} onChange={(id, c) => { setCust(id); setSel(c); }} label="Allocate to" /></div>
@@ -166,8 +169,8 @@ function MoveCard({ m, owner, done }: { m: any; owner: boolean; done: () => void
           <Button color="red" variant="light" onClick={() => { let why = ''; confirmAction('Reject this balance move?', <Stack><Text size="sm">Nothing is posted.</Text><TextInput label="Reason (the admin sees it)" onChange={(e) => (why = e.currentTarget.value)} /></Stack>, 'Reject', async () => { try { await post(`/balance-moves/${m.id}/reject`, { reason: why }); ok('Balance move rejected.'); done(); } catch (e) { fail(e); } }); }}>Reject</Button>
         </> : <>
           <Text size="sm" c="orange">Waiting for the owner</Text>
-          <Button variant="default" onClick={() => setReview(true)}>Change</Button>
-          <Button color="red" variant="light" onClick={() => confirmAction('Withdraw this request?', 'Nothing was posted.', 'Withdraw', async () => { try { await post(`/balance-moves/${m.id}/cancel`, { reason: 'Withdrawn' }); ok('Request withdrawn.'); done(); } catch (e) { fail(e); } })}>Withdraw</Button>
+          {m.mine && <><Button variant="default" onClick={() => setReview(true)}>Change</Button>
+          <Button color="red" variant="light" onClick={() => confirmAction('Withdraw this request?', 'Nothing was posted.', 'Withdraw', async () => { try { await post(`/balance-moves/${m.id}/cancel`, { reason: 'Withdrawn' }); ok('Request withdrawn.'); done(); } catch (e) { fail(e); } })}>Withdraw</Button></>}
         </>}
       </Group>
       {review && <MoveBalance customer={m.customer} existing={m} approving={owner} onClose={() => { setReview(false); done(); }} />}
