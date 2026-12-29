@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Button, Center, Group, Loader, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Button, Center, Loader, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, patch, post } from '../api';
 import { useAuth } from '../auth';
 import TemporaryPassword, { TempPassword } from './TemporaryPassword';
-import { confirmAction, fail, ok } from './ui';
+import { Actions, confirmAction, fail, ok } from './ui';
 
 /** The sales people in use, plus the one already chosen. */
 const salesOptions = (people: any[], current?: string | null) => people.filter((p) => p.active || p.id === current).map((p) => ({ value: p.id, label: p.name }));
@@ -70,7 +70,7 @@ function Fields({ x, areas, people, owner, onClose, onTemp }: { x: any; areas: a
         </>}
       </SimpleGrid>
       {owner && !x && <Text size="xs" c="dimmed">After saving you get a temporary password to give to the customer. No SMS is needed.</Text>}
-      <Group><Button loading={saving} disabled={f.name.trim().length < 2 || !f.phone.trim() || (!x && !f.areaId)} onClick={submit}>Save</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
+      <Actions><Button variant="default" onClick={onClose}>Cancel</Button><Button loading={saving} disabled={f.name.trim().length < 2 || !f.phone.trim() || (!x && !f.areaId)} onClick={submit}>Save</Button></Actions>
     </Stack>
   );
 }

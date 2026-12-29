@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Anchor, Badge, Group, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Group, ScrollArea, SegmentedControl, Select, SimpleGrid, Text, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -12,12 +12,12 @@ const KEY = import.meta.env.VITE_GOOGLE_MAPS_KEY as string | undefined;
 type Staff = { id: string; name: string; phone: string; branch: string | null; status: string; lat: number | null; lng: number | null; at: string };
 type NextStop = { id: string; name: string; number: string; lat: number; lng: number };
 type Rider = { id: string; name: string; phone: string; areas: string[]; status: string; lat: number | null; lng: number | null; at: string | null; pending: number; next: NextStop | null };
-const REP = '#0E6E7C';
-const RIDER = '#1864AB';
+const REP = '#0F2A33';
+const RIDER = '#2563EB';
 const REP_STATUS: Record<string, string> = { ON: 'Sharing location', BLOCKED: 'Location blocked', UNAVAILABLE: 'Location not available', OFF: 'Not sharing location' };
 type Pin = { id: string; number: string; name: string; phone: string; address: string | null; area: string | null; areaId: string | null; lat: number; lng: number; today: { kind: string; status: string; deliveredAt: string | null; reason: string | null } | null };
 
-const COLORS = { pending: '#E03131', delivered: '#2F9E44', 'not-delivered': '#F08C00', offday: '#7048E8', other: '#868E96' };
+const COLORS = { pending: '#B42318', delivered: '#1C7A3E', 'not-delivered': '#D97706', offday: '#5B3FD1', other: '#5B6770' };
 const state = (p: Pin) => (!p.today ? 'other' : p.today.status === 'pending' && p.today.kind === 'offday' ? 'offday' : p.today.status) as keyof typeof COLORS;
 const LABEL: Record<string, string> = { pending: 'Planned, pending', offday: 'Off-day, pending', delivered: 'Delivered', 'not-delivered': 'Not delivered', other: 'Not planned today' };
 const stale = (at: string | null) => !!at && Date.now() - Date.parse(at) > 5 * 60_000;
@@ -51,11 +51,11 @@ export default function MapPage() {
   const riders = useMemo(() => data?.riders ?? [], [data]);
   const counts = Object.fromEntries(Object.keys(COLORS).map((k) => [k, (data?.pins ?? []).filter((p) => state(p) === k).length]));
   return (
-    <Page title="Map" actions={<Group><Select w={190} placeholder="All service areas" clearable value={area} onChange={setArea} data={(areas.data ?? []).map((a) => ({ value: a.id, label: a.name }))} /><TextInput type="date" value={date} onChange={(e) => setParams({ date: e.currentTarget.value })} /></Group>}>
+    <Page title="Map" actions={<Group justify="flex-end"><Select w={190} placeholder="All service areas" clearable value={area} onChange={setArea} data={(areas.data ?? []).map((a) => ({ value: a.id, label: a.name }))} /><TextInput type="date" value={date} onChange={(e) => setParams({ date: e.currentTarget.value })} /></Group>}>
       <Group justify="space-between" wrap="wrap">
-        <Group gap="md">
-          {Object.entries(COLORS).map(([k, c]) => <Group key={k} gap={6}><span style={{ width: 12, height: 12, borderRadius: 6, background: c, display: 'inline-block' }} /><Text size="sm">{LABEL[k]} ({counts[k] ?? 0})</Text></Group>)}
-          <Group gap={6}><span style={{ width: 12, height: 12, borderRadius: 6, background: RIDER, display: 'inline-block' }} /><Text size="sm">Rider ({riders.filter((r) => r.lat != null).length})</Text></Group>
+        <Group gap={14}>
+          {Object.entries(COLORS).map(([k, c]) => <Group key={k} gap={6}><span style={{ width: 12, height: 12, borderRadius: 6, background: c, display: 'inline-block' }} /><Text size="xs" c="gray.8">{LABEL[k]} ({counts[k] ?? 0})</Text></Group>)}
+          <Group gap={6}><span style={{ width: 12, height: 12, borderRadius: 6, background: RIDER, display: 'inline-block' }} /><Text size="xs" c="gray.8">Rider ({riders.filter((r) => r.lat != null).length})</Text></Group>
         </Group>
         <SegmentedControl value={show} onChange={setShow} data={[{ value: 'today', label: `Stops on ${dateLabel(date)}` }, { value: 'all', label: 'All customers' }]} />
       </Group>
@@ -70,18 +70,18 @@ export default function MapPage() {
       </Card>}
       <SimpleGrid cols={{ base: 1, md: data?.unpinned.length ? 2 : 1 }}>
         <Card p="xs"><ScrollArea h={KEY ? 260 : 520}>
-          <Stack gap={4}>
+          <div className="cb-list">
             {pins.map((p) => (
-              <Group key={p.id} justify="space-between" wrap="nowrap" px={6} py={2}>
+              <Group key={p.id} justify="space-between" wrap="nowrap" px={6}>
                 <Group gap={8} wrap="nowrap"><span style={{ width: 10, height: 10, borderRadius: 5, background: COLORS[state(p)], flex: 'none' }} />
                   <div><Anchor component={Link} to={'/customers/' + p.id} size="sm" fw={600}>{p.name} · {p.number}</Anchor><Text size="xs" c="dimmed">{p.phone} · {p.area ?? 'no area'}{p.address ? ' · ' + p.address : ''}</Text></div></Group>
                 <Group gap={6} wrap="nowrap">
-                  <Text size="xs" c="dimmed">{LABEL[state(p)]}{p.today?.deliveredAt ? ' ' + timeLabel(p.today.deliveredAt) : ''}{p.today?.reason ? ' · ' + p.today.reason : ''}</Text>
+                  <Text size="xs" fw={700} c={COLORS[state(p)]}>{LABEL[state(p)]}{p.today?.deliveredAt ? ' ' + timeLabel(p.today.deliveredAt) : ''}{p.today?.reason ? ' · ' + p.today.reason : ''}</Text>
                   <Anchor size="xs" href={`https://www.google.com/maps?q=${p.lat},${p.lng}`} target="_blank" rel="noreferrer">Google Maps</Anchor>
                 </Group>
               </Group>))}
             {!pins.length && <Text size="sm" c="dimmed" p="sm">No customers with a location to show.</Text>}
-          </Stack>
+          </div>
         </ScrollArea></Card>
         {!!data?.unpinned.length && <Card p="sm">
           <Text fw={600} size="sm">Stops without a location ({data.unpinned.length})</Text>
@@ -157,7 +157,7 @@ function GoogleMap({ pins, staff, riders, fitKey }: { pins: Pin[]; staff: Staff[
     return () => { cancelled = true; };
   }, [pins, staff, riders, fitKey]);
   if (err) return <Alert color="red">{err} Check the key and that the Maps JavaScript API is enabled for it.</Alert>;
-  return <div ref={el} style={{ height: 520, borderRadius: 8, border: '1px solid #DCE7EA' }} />;
+  return <div ref={el} style={{ height: 520, borderRadius: 14, overflow: 'hidden', border: '1px solid #DCE7EA' }} />;
 }
 
 /** Road route from the rider to the next stop. If Routes API is not enabled, a dashed line still shows where he is going. */

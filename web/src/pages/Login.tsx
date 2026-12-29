@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Anchor, Button, Center, Paper, PasswordInput, Stack, Text, TextInput, Title, Alert } from '@mantine/core';
+import { Anchor, Button, PasswordInput, Stack, TextInput, Title, Alert } from '@mantine/core';
 import { post, ApiError } from '../api';
 import { useAuth } from '../auth';
 
@@ -28,11 +28,11 @@ export default function Login() {
   const verify = () => run(async () => done(await post('/auth/otp/verify', { audience: 'staff', phone, code, newPassword: newPw })));
 
   return (
-    <Center mih="100vh" p="md" bg="gray.0">
-      <Paper withBorder radius="lg" p="xl" w={400} maw="100%">
+    <div className="cb-office cb-login">
+      <div className="cb-card">
         <form onSubmit={(e) => { e.preventDefault(); mode === 'pw' ? login() : sent ? verify() : sendCode(); }}>
           <Stack>
-            <div><Title order={2} c="teal.8">Cyan Bay</Title><Text c="dimmed">Management</Text></div>
+            <Title order={1}>Cyan Bay management</Title>
             <TextInput label="Mobile number" placeholder="03001234567" value={phone} onChange={(e) => setPhone(e.currentTarget.value)} autoFocus />
             {mode === 'pw' ? (
               <>
@@ -53,10 +53,10 @@ export default function Login() {
                 <Anchor component="button" type="button" size="sm" onClick={() => { setMode('pw'); setSent(false); setErr(null); }}>Back to sign in</Anchor>
               </>
             )}
-            {err && <Alert color="red">{err}</Alert>}
+            {err && <Alert color="red" fw={600}>{err}</Alert>}
           </Stack>
         </form>
-      </Paper>
-    </Center>
+      </div>
+    </div>
   );
 }

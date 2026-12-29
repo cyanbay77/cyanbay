@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { custLabel, depositText, pkr, todayPk, waterText } from '../format';
-import { fail, ok } from './ui';
+import { Actions, fail, ok } from './ui';
 
 /** Move balance between a customer's water bill and deposit (overall unchanged). Owner posts; admin's goes to the owner. */
 export default function MoveBalance({ customer, existing, approving, onClose }: { customer: any; existing?: any; approving?: boolean; onClose: () => void }) {
@@ -42,7 +42,7 @@ export default function MoveBalance({ customer, existing, approving, onClose }: 
         </Table.Tbody></Table>}
         {warn && amount > 0 && <Alert color="orange">{warn}</Alert>}
         <Text size="sm" c="dimmed">{owner ? 'Posted at once. You can change or cancel it until the day is closed. The customer sees one line in each statement.' : 'Sent to the owner for approval. Nothing changes for the customer until the owner approves.'}</Text>
-        <Group><Button onClick={save}>{approving ? 'Approve and post' : owner ? 'Save and post' : existing ? 'Save changes' : 'Send to owner'}</Button><Button variant="default" onClick={onClose}>Cancel</Button></Group>
+        <Actions><Button variant="default" onClick={onClose}>Cancel</Button><Button color={approving ? 'green' : undefined} onClick={save}>{approving ? 'Approve and post' : owner ? 'Save and post' : existing ? 'Save changes' : 'Send to owner'}</Button></Actions>
       </Stack>
     </Modal>
   );

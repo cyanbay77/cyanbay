@@ -49,8 +49,8 @@ export function PhotoField({ current, value, onChange, hint }: { current?: strin
     <Input.Wrapper label="Photo (optional)" description={hint + ' JPG, PNG or WebP.'}>
       <Group mt={6}>
         {shown && <Image src={shown} alt="Photo preview" w={96} h={96} radius="md" fit="cover" />}
-        <FileButton onChange={pick} accept="image/jpeg,image/png,image/webp">{(p) => <Button {...p} variant="default">{shown ? 'Change photo' : 'Choose photo'}</Button>}</FileButton>
-        {shown && <Button variant="subtle" color="red" onClick={() => onChange(current ? null : undefined)}>Remove photo</Button>}
+        <FileButton onChange={pick} accept="image/jpeg,image/png,image/webp">{(p) => <Button {...p} variant="outline" className="cb-upload">{shown ? 'Change photo' : 'Choose photo'}</Button>}</FileButton>
+        {shown && <Button variant="light" color="red" onClick={() => onChange(current ? null : undefined)}>Remove photo</Button>}
       </Group>
     </Input.Wrapper>
   );

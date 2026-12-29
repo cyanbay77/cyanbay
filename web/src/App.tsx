@@ -1,10 +1,11 @@
 import { Navigate, Route, Routes, NavLink as RLink, useLocation } from 'react-router-dom';
-import { AppShell, Badge, Burger, Center, Group, Loader, NavLink, ScrollArea, Text, Button } from '@mantine/core';
+import { Burger, Center, Group, Loader, Text } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth, Me } from './auth';
 import { api } from './api';
-import { roleName } from './format';
+import { dayLabel, roleName, todayPk } from './format';
+import { Count } from './components/ui';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Approvals from './pages/Approvals';
@@ -66,22 +67,23 @@ function BackOffice({ me }: { me: Me }) {
   const items = NAV.filter((n) => n.roles.includes(me.role));
   // an address of another role's page (typed, or left over from the last person signed in) goes to the dashboard
   if (NAV.some((n) => n.to !== '/' && loc.pathname.startsWith(n.to)) && !items.some((n) => n.to !== '/' && loc.pathname.startsWith(n.to))) return <Navigate to="/" replace />;
+  const counts = { approvals: dash.data?.approvals?.total, store: dash.data?.storeOrders, notices: dash.data?.notifications };
   return (
-    <AppShell header={{ height: 56 }} navbar={{ width: 230, breakpoint: 'sm', collapsed: { mobile: !opened } }} padding="md">
-      <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Group><Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" /><Text fw={700} c="teal.8">Cyan Bay</Text></Group>
-          <Group gap="xs"><Text size="sm">{me.name} · {roleName[me.role]}</Text><Button size="xs" variant="default" onClick={signOut}>Sign out</Button></Group>
+    <div className="cb-office">
+      <header className="cb-header">
+        <Group gap="xs" wrap="nowrap" miw={0}>
+          <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" color="#FFFFFF" aria-label="Menu" />
+          <div className="cb-brand"><span className="cb-logo">Cyan Bay</span><span className="cb-who">{dayLabel(todayPk())} · signed in as {me.name}{me.name !== roleName[me.role] && ` (${roleName[me.role]})`}</span></div>
         </Group>
-      </AppShell.Header>
-      <AppShell.Navbar p="xs"><AppShell.Section grow component={ScrollArea}>
+        <button type="button" className="cb-signout" onClick={signOut}>Sign out</button>
+      </header>
+      <div className="cb-body">
+      <nav className="cb-nav" aria-label="Pages" data-open={opened || undefined}>
         {items.map((n) => (
-          <NavLink key={n.to} component={RLink} to={n.to} label={n.label} onClick={close}
-            active={n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to)}
-            rightSection={n.badge === 'approvals' && dash.data?.approvals?.total ? <Badge size="sm" color="red">{dash.data.approvals.total}</Badge> : n.badge === 'store' && dash.data?.storeOrders ? <Badge size="sm" color="orange">{dash.data.storeOrders}</Badge> : n.badge === 'notices' && dash.data?.notifications ? <Badge size="sm" color="red">{dash.data.notifications}</Badge> : null} />
+          <RLink key={n.to} to={n.to} end={n.to === '/'} onClick={close}>{n.label}{n.badge && counts[n.badge] ? <Count>{counts[n.badge]}</Count> : null}</RLink>
         ))}
-      </AppShell.Section></AppShell.Navbar>
-      <AppShell.Main>
+      </nav>
+      <main className="cb-main">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/today" element={<Today />} />
@@ -107,7 +109,8 @@ function BackOffice({ me }: { me: Me }) {
           <Route path="/reports/:tab" element={<Reports />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
-      </AppShell.Main>
-    </AppShell>
+      </main>
+      </div>
+    </div>
   );
 }
