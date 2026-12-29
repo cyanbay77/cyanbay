@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
+import { Badge, Button, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
@@ -20,7 +20,7 @@ export default function Approvals() {
   const moves = useQuery({ queryKey: ['ap-moves'], queryFn: () => api<any[]>('/balance-moves/pending') });
   const comps = useQuery({ queryKey: ['ap-comp'], queryFn: () => api<any[]>('/complaints') });
   const deact = useQuery({ queryKey: ['ap-deact'], queryFn: () => api('/customers', { query: { status: 'DEACTIVATION_REQUESTED', take: 200 } }) });
-  const refresh = () => { ['ap-cust', 'ap-returns', 'ap-noqr', 'ap-ho', 'ap-moves', 'ap-deact', 'ap-comp', 'dashboard', 'route'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); };
+  const refresh = () => { ['ap-cust', 'ap-returns', 'ap-noqr', 'ap-ho', 'ap-moves', 'ap-deact', 'ap-comp', 'ret-preview', 'dashboard', 'route'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); };
   const hoMine = (hos.data ?? []).filter((h) => h.canAccept);
   const tabs = [
     { v: 'cust', label: 'New customers', n: pendingCust.data?.total ?? 0 },
@@ -38,7 +38,7 @@ export default function Approvals() {
         <Tabs.Panel value="cust" pt="md"><Stack>{(pendingCust.data?.rows ?? []).map((c: any) => <NewCustomer key={c.id} c={c} owner={owner} done={refresh} />)}{!pendingCust.data?.total && <Empty>No new customers waiting.</Empty>}</Stack></Tabs.Panel>
         <Tabs.Panel value="returns" pt="md"><Stack>
           <Text size="xs" c="dimmed">More empties than filled given, and rented bottles returned at a branch. Nothing changes for the customer until you save. The admin can't close the day while any return is waiting.</Text>
-          {(returns.data ?? []).map((r) => <ReturnCard key={r.id} r={r} done={refresh} />)}{!returns.data?.length && <Empty>No bottle returns waiting.</Empty>}</Stack></Tabs.Panel>
+          {(returns.data ?? []).map((r) => <ReturnCard key={r.id} r={r} owner={owner} done={refresh} />)}{!returns.data?.length && <Empty>No bottle returns waiting.</Empty>}</Stack></Tabs.Panel>
         <Tabs.Panel value="noqr" pt="md"><Stack>{(noqr.data ?? []).map((n) => <NoQr key={n.id} n={n} done={refresh} />)}{!noqr.data?.length && <Empty>All no-QR sales are allocated.</Empty>}</Stack></Tabs.Panel>
         <Tabs.Panel value="ho" pt="md"><Stack>{hoMine.map((h) => <HandoverCard key={h.id} h={h} done={refresh} />)}{!hoMine.length && <Empty>No handovers waiting for you.</Empty>}</Stack></Tabs.Panel>
         <Tabs.Panel value="moves" pt="md"><Stack>
@@ -93,20 +93,31 @@ function NewCustomer({ c, owner, done }: { c: any; owner: boolean; done: () => v
   );
 }
 
-function ReturnCard({ r, done }: { r: any; done: () => void }) {
+function ReturnCard({ r, owner, done }: { r: any; owner: boolean; done: () => void }) {
+  const [settle, setSettle] = useState(false);
+  const [part, setPart] = useState<number | '' | null>(null); // null: the most that can be settled
   const [qty, setQty] = useState<number>(r.preview.qty);
   const [amount, setAmount] = useState<number | ''>('');
   const [reason, setReason] = useState('');
   const p = useQuery({ queryKey: ['ret-preview', r.id, qty, amount], queryFn: () => api(`/bottle-returns/${r.id}/preview`, { query: { qty, amount: amount === '' ? undefined : amount } }), placeholderData: (x: any) => x ?? r.preview });
   const v = p.data ?? r.preview;
+  const limit: number = r.canSettle ? v.settle?.max ?? 0 : 0, on = settle && limit > 0, s = on ? Math.min(limit, Number(part ?? limit) || 0) : 0;
+  const why = r.canSettle === undefined ? 'The server is running an older version. Rebuild and restart the API.' : !r.canSettle ? 'Only the owner settles the water bill of a Master branch customer.' : limit ? `Pay up to ${pkr(limit)} of the water bill from the refundable deposit.`
+    : v.settle?.held && v.water > 0 && v.after.due < 0 ? `${pkr(v.settle.held)} is already waiting for the owner's approval.` : v.water <= 0 ? 'The customer owes nothing on the water bill.' : 'No deposit becomes refundable with this return.';
   const rows: [string, string, string][] = [
-    ['Water bill', waterText(v.water), waterText(v.water)],
+    ['Water bill', waterText(v.water), waterText(v.water - s)],
     ['19L bottles with customer', String(v.now.bottles), String(v.after.bottles)],
     ['Deposit needed', pkr(v.now.needed), pkr(v.after.needed)],
-    ['Deposit paid', pkr(v.now.paid), pkr(v.after.paid)],
-    ['Deposit balance', depositText(v.now.due), depositText(v.after.due)],
+    ['Deposit paid', pkr(v.now.paid), pkr(v.after.paid - s)],
+    ['Deposit balance', depositText(v.now.due), depositText(v.after.due + s)],
   ];
-  const decide = (q: number) => post(`/bottle-returns/${r.id}/decide`, { qty: q, depositAmount: amount === '' ? undefined : amount, reason: reason || undefined }).then(() => { ok(q ? `${r.customer.name}: ${q} × 19L accepted, deposit ${pkr(amount === '' ? v.carries : amount)} posted.` : 'Return not accepted.'); done(); }).catch(fail);
+  const decide = (q: number) => post(`/bottle-returns/${r.id}/decide`, { qty: q, depositAmount: amount === '' ? undefined : amount, reason: reason || undefined, settleAmount: q && s ? s : undefined }).then((d) => { ok(q ? `${r.customer.name}: ${q} × 19L accepted, deposit ${pkr(amount === '' ? v.carries : amount)} posted.${d.settlement ? d.settlement.status === 'POSTED' ? ` ${pkr(d.settlement.amount)} of the water bill settled.` : ` Water settlement of ${pkr(d.settlement.amount)} sent to the owner.` : ''}` : 'Return not accepted.'); done(); }).catch(fail);
+  const approve = () => {
+    const less = qty < r.bottles;
+    if (s) confirmAction(less ? `Accept only ${qty} of ${r.bottles} and settle?` : 'Approve and settle the water bill?', `${r.customer.name}: ${less ? 'the rest will not be credited. ' : ''}${pkr(s)} of the deposit pays the water bill${owner ? '.' : ' once the owner approves it.'}`, 'Approve', () => decide(qty), false);
+    else if (less) confirmAction(`Accept only ${qty} of ${r.bottles}?`, `${r.customer.name}: the rest will not be credited.`, 'Save', () => decide(qty), false);
+    else decide(qty);
+  };
   return (
     <Card>
       <Group justify="space-between"><Text fw={600} fz={15}>{custLabel(r.customer)}</Text><Badge color="orange" variant="light">{r.kind === 'return' ? 'Rented bottles returned at branch' : 'More empties than filled given'}</Badge></Group>
@@ -119,8 +130,15 @@ function ReturnCard({ r, done }: { r: any; done: () => void }) {
         <TextInput label="Reason (if you change bottles or amount)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} style={{ flex: 1, minWidth: 200 }} />
       </Group>
       <Text size="xs" c="dimmed" mt={4}>Those bottles carry {pkr(v.carries)} (newest rate first).{r.preview.maxAcceptable < r.bottles ? ` Only ${r.preview.maxAcceptable} bottles are with the customer, so at most ${r.preview.maxAcceptable} can be accepted.` : ''}</Text>
+      <div className="cb-soft" style={{ marginTop: 12, padding: 12 }}>
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Checkbox label="Water settlement" description={why} checked={on} disabled={!limit} onChange={(e) => { setSettle(e.currentTarget.checked); setPart(null); }} />
+          {on && <NumberInput label="Amount to settle (PKR)" w={190} min={0} max={limit} clampBehavior="strict" allowDecimal={false} thousandSeparator="," value={part ?? limit} onChange={(x) => setPart(x === '' ? '' : Math.min(limit, Number(x) || 0))} />}
+        </Group>
+        {on && !owner && <Text size="xs" c="orange.8" mt={6}>The return is approved now. The settlement waits for the owner's approval.</Text>}
+      </div>
       <Actions mt="sm">
-        <Button color="green" onClick={() => (qty < r.bottles ? confirmAction(`Accept only ${qty} of ${r.bottles}?`, `${r.customer.name}: the rest will not be credited.`, 'Save', () => decide(qty), false) : decide(qty))}>Approve and post</Button>
+        <Button color="green" disabled={on && (!s || p.isPlaceholderData)} onClick={approve}>Approve and post</Button>
         <Button color="red" onClick={() => confirmAction('Reject this bottle return?', `${r.customer.name}: none of the ${r.bottles} bottles will be credited. Reason: ${reason || '(write one above)'}`, 'Reject', () => decide(0))}>Reject</Button>
       </Actions>
     </Card>

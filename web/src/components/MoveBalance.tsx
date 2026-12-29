@@ -29,7 +29,7 @@ export default function MoveBalance({ customer, existing, approving, onClose }: 
     <Modal opened onClose={onClose} title={approving ? 'Approve balance move' : existing ? 'Change balance move' : 'Move balance'} size="lg">
       <Stack>
         <Text fw={600}>{custLabel(customer)}</Text>
-        <SegmentedControl value={dir} onChange={setDir} data={[{ value: 'dep2water', label: 'Deposit → Water bill' }, { value: 'water2dep', label: 'Water bill → Deposit' }]} />
+        {existing?.settlement ? <Text size="sm">Water settlement: deposit → water bill</Text> : <SegmentedControl value={dir} onChange={setDir} data={[{ value: 'dep2water', label: 'Deposit → Water bill' }, { value: 'water2dep', label: 'Water bill → Deposit' }]} />}
         <Group grow>
           <NumberInput label="Amount (PKR)" value={amount} min={1} onChange={(x) => setAmount(Number(x) || 0)} />
           {owner && !existing && <TextInput type="date" label="Posting date" value={date} onChange={(e) => setDate(e.currentTarget.value)} />}

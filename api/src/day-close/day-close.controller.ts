@@ -13,6 +13,9 @@ import { HandoversService } from '../handovers/handovers.service';
 import { StockService } from '../stock/stock.service';
 import { ReportsService } from '../reports/reports.service';
 import { litresText } from '../common/lock';
+import { ManagementService } from '../reports/management.service';
+
+const ACCOUNTS = [['jazz', 'JazzCash'], ['bank', 'Bank']];
 
 class CloseDto { @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsOptional() @IsObject() counts?: Record<string, unknown>; }
 class ReopenDto { @IsString() role: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string; @IsString() @MinLength(5) reason: string; }
@@ -25,7 +28,7 @@ class ReopenDto { @IsString() role: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date
 @ApiTags('day close') @ApiBearerAuth()
 @Controller('day-close')
 export class DayCloseController {
-  constructor(private prisma: PrismaService, private audit: AuditService, private ledger: LedgerService, private posting: PostingService, private deliveries: DeliveriesService, private handovers: HandoversService, private stock: StockService, private reports: ReportsService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private ledger: LedgerService, private posting: PostingService, private deliveries: DeliveriesService, private handovers: HandoversService, private stock: StockService, private reports: ReportsService, private management: ManagementService) {}
 
   private async roles(): Promise<{ role: string; name: string; who?: string; branchId?: string | null }[]> {
     const reps = await this.prisma.user.findMany({ where: { role: 'BRANCH_REP', active: true }, include: { branch: true } });
@@ -67,6 +70,29 @@ export class DayCloseController {
     return { cash: (await this.ledger.balance('cash:' + a.id)) - (await this.handovers.cashInTransit(a.id)), stock: holder ? (await this.stock.products()).map((p) => ({ id: p.id, name: p.name, expected: free[p.id] ?? 0 })) : [] };
   }
 
+  /** JazzCash and bank as per the books at the end of a day. */
+  private books(date: string) { return Promise.all(ACCOUNTS.map(async ([key, name]) => ({ key, name, money: true, expected: await this.ledger.balance(key, date) }))); }
+
+  /** Every person and account with what they held and the state of the close that covers them. */
+  private async everyone(a: Actor, date: string, today: string, rows: any[], lastOf: (r: string) => unknown) {
+    const h = await this.management.holdings(a, true, date < today ? date : undefined);
+    const accountants = await this.prisma.user.findMany({ where: { role: 'ACCOUNTANT', active: true }, orderBy: { name: 'asc' } });
+    const seen = new Set<string>();
+    const cover = (role: string | null) => {
+      const r = rows.find((x) => x.role === role);
+      if (!r) return null;
+      const first = !seen.has(r.role); seen.add(r.role); // several people share one close: its details and Reopen are on the first
+      return { ...r, first, last: lastOf(r.role) };
+    };
+    const row = (x: (typeof h.holders)[number]) => ({ ...x, close: cover(x.role === 'OWNER' ? 'owner' : x.role === 'ADMIN' ? 'admin' : x.role === 'BRANCH_REP' ? 'rep:' + x.userId : x.role === 'RIDER' ? 'admin' : null), withAdmin: x.role === 'RIDER' });
+    const people = h.holders.filter((x) => x.userId), rest = h.holders.filter((x) => !x.userId), office = people.filter((x) => x.role === 'OWNER' || x.role === 'ADMIN');
+    const blank = { code: null, branch: null, cash: null, transit: 0, stock: null, stockNote: null, withAdmin: false };
+    const staff = office.map(row);
+    const acc = accountants.length ? accountants.map((u) => ({ ...blank, userId: u.id, name: u.name, role: 'ACCOUNTANT', close: cover('accountant') })) : [{ ...blank, userId: null, name: 'Nobody yet', role: 'ACCOUNTANT', close: cover('accountant') }];
+    const none = office.some((x) => x.role === 'ADMIN') ? [] : [{ ...blank, userId: null, name: 'Nobody yet', role: 'ADMIN', close: cover('admin') }];
+    return { past: date < today, products: h.products, rows: [...staff, ...none, ...acc, ...people.filter((x) => !office.includes(x)).map(row), ...rest.map(row)], inTransit: h.inTransit, total: h.total };
+  }
+
   /** The day close screen of the owner, admin and accountant: counts, checks, stops not delivered and everyone else's state. */
   @Get('overview') @Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
   async overview(@CurrentActor() a: Actor, @Query('date') date?: string) {
@@ -92,9 +118,11 @@ export class DayCloseController {
     }
     const own = role === 'accountant' ? null : await this.toCount(a);
     const counts = role === 'accountant'
-      ? await Promise.all([['jazz', 'JazzCash'], ['bank', 'Bank']].map(async ([key, name]) => ({ key, name, money: true, expected: await this.ledger.balance(key, d) })))
+      ? await this.books(d)
       : d === today ? [{ key: 'cash', name: 'Cash', money: true, expected: own!.cash }, ...own!.stock.map((s) => ({ key: s.id, name: s.name, money: false, expected: s.expected }))] : []; // only today's cash and bottles can still be counted
-    return { date: d, today, role, last: lastOf(role), mine: st.rows.find((r) => r.mine) ?? null, others: role === 'accountant' ? [] : st.rows.filter((r) => !r.mine).map((r) => ({ ...r, who: who(r.role), last: lastOf(r.role) })), checks, undelivered, explained, counts };
+    return { date: d, today, role, last: lastOf(role), mine: st.rows.find((r) => r.mine) ?? null, others: role === 'accountant' ? [] : st.rows.filter((r) => !r.mine).map((r) => ({ ...r, who: who(r.role), last: lastOf(r.role) })), checks, undelivered, explained, counts,
+      accounts: role === 'owner' ? await this.books(d) : [], // optional for the owner
+      everyone: canViewAll(a) ? await this.everyone(a, d, today, st.rows, lastOf) : null };
   }
 
   @Post() @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'BRANCH_REP')
@@ -116,16 +144,19 @@ export class DayCloseController {
       if (reps.length) throw new BadRequestException(`${reps.map((r) => r.who).join(' and ')} ${reps.length > 1 ? 'have' : 'has'} not closed the day yet.`);
     }
     let shortage: { code: string; diff: number } | null = null, counts: Record<string, unknown> = d.counts ?? {};
-    if (role === 'accountant') {
-      // JazzCash and bank must match their statements 100% before the accountant closes
+    // JazzCash and bank must match their statements 100%. The accountant always enters both; the owner may.
+    const accounts: Record<string, { name: string; expected: number; counted: number }> = {};
+    if (role === 'accountant' || role === 'owner') {
       const off = [];
-      for (const k of ['jazz', 'bank']) {
-        const book = await this.ledger.balance(k, d.date);
-        const v = d.counts?.[k];
-        if (typeof v !== 'number') throw new BadRequestException(`Enter the ${k === 'jazz' ? 'JazzCash' : 'bank'} statement balance.`);
-        if (v !== book) off.push(`${k === 'jazz' ? 'JazzCash' : 'Bank'} is PKR ${book} in the books but PKR ${v} on the statement`);
+      for (const { key, name, expected: book } of await this.books(d.date)) {
+        const v = d.counts?.[key];
+        if (role === 'owner' && v == null) continue;
+        if (typeof v !== 'number') throw new BadRequestException(`Enter the ${key === 'jazz' ? 'JazzCash' : 'bank'} statement balance.`);
+        if (v !== book) off.push(`${name} is PKR ${book} in the books but PKR ${v} on the statement`);
+        accounts[key] = { name, expected: book, counted: v };
       }
       if (off.length) throw new BadRequestException(off.join('; ') + '. Post or correct the missing entries first.');
+      if (role === 'accountant') counts = { ...d.counts, accounts };
     }
     if ((role === 'owner' || role === 'admin') && d.date === todayPk() && d.counts) {
       // what he counted: a cash difference goes to the shortage register, bottle differences are recorded for the owner
@@ -134,6 +165,7 @@ export class DayCloseController {
       if (given.cash != null) { const v = whole(given.cash, 'cash'); if (v !== own.cash) shortage = { code: 'cash:' + a.id, diff: v - own.cash }; counts = { cash: v, cashExpected: own.cash }; }
       if (given.stock) counts = { ...counts, stock: Object.fromEntries(own.stock.map((p) => [p.id, { name: p.name, expected: p.expected, counted: whole(given.stock![p.id], p.name) }])) };
     }
+    if (role === 'owner' && Object.keys(accounts).length) counts = { ...counts, accounts };
     if (role.startsWith('rep:')) {
       // the rep counts his cash; a difference goes to the shortage register
       const v = d.counts?.cash;

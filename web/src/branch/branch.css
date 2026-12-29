@@ -204,6 +204,18 @@
 .cbb-auth h1 { font-family: var(--head); font-size: 26px; font-weight: 700; line-height: 32px; }
 .cbb-auth .lead { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: 15px; line-height: 22px; color: var(--muted); }
 .cbb-auth .lead h1 { color: var(--ink); }
+/* the button matches the management sign-in and stays teal while it works */
+.cbb-app .cbb-auth .cbb-btn { flex-shrink: 0; height: 48px; }
+.cbb-app .cbb-auth .cbb-btn:disabled { background: var(--teal); border-color: var(--teal); color: #fff; opacity: .7; cursor: progress; }
+.cbb-pw { position: relative; }
+.cbb-pw .cbb-input { display: block; padding-right: 50px; }
+.cbb-pw input::-ms-reveal { display: none; }
+.cbb-app .cbb-pw button { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; padding: 0; border: none; border-radius: 10px; background: none; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+.cbb-app .cbb-pw button:focus-visible { outline-offset: -4px; }
+@media (hover: hover) {
+  .cbb-app .cbb-auth .cbb-btn:hover:not(:disabled) { background: #0A4F59; border-color: #0A4F59; }
+  .cbb-app .cbb-pw button:hover { color: var(--ink); }
+}
 
 /* home: totals under the header, the six tiles, location */
 .cbb-stats { flex-shrink: 0; display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; padding: 0 16px 16px; background: var(--teal); color: #fff; }

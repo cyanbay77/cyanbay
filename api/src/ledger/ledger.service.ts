@@ -56,7 +56,7 @@ export class LedgerService {
     let run = opening;
     const rows = lines.map((l) => {
       run += l.debit - l.credit;
-      return { id: l.transactionId, ref: l.transaction.ref, type: l.transaction.type, postingDate: fromDbDate(l.postingDate), createdAt: l.transaction.createdAt, by: l.transaction.createdBy, note: shown(l.transaction.note, l.transaction.type), debit: l.debit, credit: l.credit, balance: run, ...(staff ? other(l) : {}) };
+      return { id: l.transactionId, ref: l.transaction.ref, type: l.transaction.type, postingDate: fromDbDate(l.postingDate), createdAt: l.transaction.createdAt, by: l.transaction.createdBy, note: shown(l.transaction.note, l.transaction.type), debit: l.debit, credit: l.credit, balance: run, ...(staff ? { ...other(l), reference: (l.transaction.data as any)?.reference || (l.transaction.data as any)?.tid || null } : {}) };
     });
     return { account: { code: acc.code, name: acc.name, type: acc.type }, from: from ?? null, to: to ?? null, opening, closing: run, ...(staff ? { transit } : {}), rows: rows.reverse() };
   }
