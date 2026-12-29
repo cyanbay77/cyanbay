@@ -68,7 +68,7 @@ const _border = Color(0xFFDCE7EA);
 const _divider = Color(0xFFEEF3F4);
 const _tint = Color(0xFFF6FAFB);
 
-/// What a cash statement row was, in words (also used by Recent Statement on Home).
+/// What a cash statement row was, in words.
 String statementTitle(Map r) {
   final t = r['type'], note = (r['note'] ?? '') as String;
   switch (t) {
@@ -361,28 +361,29 @@ class _All extends ConsumerWidget {
   final Map<String, dynamic>? home;
   const _All({required this.from, required this.periods, required this.home});
 
-  static String _total(num b) => b > 0 ? amount(b) : b < 0 ? 'Advance ${amount(b)}' : 'Settled';
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final water = (home?['water'] as num?) ?? 0, deposit = (home?['deposit'] as num?) ?? 0;
-    final total = (home?['totalToPay'] as num?) ?? water + deposit;
+    // The card shows the statement's own closing balance, so the two always agree. Until it loads, Home's figures
+    // stand in (not its totalToPay, which leaves out an advance or a refund instead of taking it off).
+    final statement = ref.watch(combinedStatementProvider(from));
+    final now = (statement.valueOrNull?['closing'] as Map?) ?? home;
+    final water = (now?['water'] as num?) ?? 0, deposit = (now?['deposit'] as num?) ?? 0, total = water + deposit;
     final summary = _Summary(
-      label: total > 0 ? 'Total to pay' : total < 0 ? 'Total · advance' : 'Total · settled',
-      value: total == 0 ? '0' : 'PKR ${amount(total)}',
-      color: Color(total > 0 ? CB.red : total < 0 ? CB.green : CB.teal),
+      label: 'Wallet Balance',
+      value: signedOwed(total),
+      color: total == 0 ? const Color(CB.teal) : owedColor(total),
       extra: [
         const SizedBox(height: 12),
         Row(children: [
-          Expanded(child: _Mini('Water bill', water < 0 ? 'Adv ${amount(water)}' : amount(water))),
+          Expanded(child: _Mini(water < 0 ? 'Water advance' : 'Water bill', signedOwed(water), color: owedColor(water))),
           const SizedBox(width: 8),
-          Expanded(child: _Mini('Deposit', deposit < 0 ? 'Refund ${amount(deposit)}' : amount(deposit))),
+          Expanded(child: _Mini(deposit < 0 ? 'Deposit refund' : 'Deposit', signedOwed(deposit), color: owedColor(deposit))),
         ]),
       ],
       text: 'Your payments clear the water bill first, then the deposit.',
     );
 
-    final table = ref.watch(combinedStatementProvider(from)).when(
+    final table = statement.when(
           loading: _loading,
           error: (e, _) => _error(e),
           data: (s) {
@@ -390,11 +391,11 @@ class _All extends ConsumerWidget {
             final lines = [for (final r in List<Map>.from(s['rows'])) _AllLine.fromServer(r)];
             return _Card(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const _Head([('Water', 56), ('Deposit', 56), ('Total', 60)], gap: 8),
-                _Band('Opening balance', _total((s['opening'] as Map)['total'] as num), top: true, strong: false),
+                _allHead,
+                _Balances('Opening balance', s['opening'] as Map),
                 for (final l in lines) _AllRow(l),
                 if (lines.isEmpty) const _Empty('Nothing in this period.'),
-                _Band('Closing balance', _total((s['closing'] as Map)['total'] as num), thickTop: true),
+                _Balances('Closing balance', s['closing'] as Map, closing: true),
               ]),
             );
           },
@@ -405,10 +406,83 @@ class _All extends ConsumerWidget {
         title: 'Full statement',
         periods: periods,
         table: table,
-        footnote: '− adds to what you owe, + reduces it. Total is the water bill and deposit together for that line, and so are the balances.',
       ),
     ]);
   }
+}
+
+/// Recent Statement on Home: the end of the full statement (its last 3 lines and closing balance), in the same table.
+class RecentStatement extends ConsumerWidget {
+  const RecentStatement({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => DefaultTextStyle.merge(
+        style: const TextStyle(fontFamily: _inter),
+        // no start date: a customer with nothing lately still sees their last lines
+        child: ref.watch(combinedStatementProvider(null)).when(
+              loading: () => _Card(child: _loading()),
+              error: (e, _) => _Card(child: _error(e)),
+              data: (s) {
+                final rows = List<Map>.from(s['rows']);
+                if (rows.isEmpty) {
+                  return const _Card(
+                      padding: EdgeInsets.all(14),
+                      child: Text('Nothing yet. Your deliveries and payments will show here.', style: TextStyle(fontSize: 13, color: Color(CB.muted))));
+                }
+                return _Card(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    _allHead,
+                    for (final r in rows.skip(rows.length > 3 ? rows.length - 3 : 0)) _AllRow(_AllLine.fromServer(r)),
+                    _Balances('Closing balance', s['closing'] as Map, closing: true),
+                  ]),
+                );
+              },
+            ),
+      );
+}
+
+const _allHead = _Head([('Water', 56), ('Deposit', 56), ('Total', 60)], gap: 8);
+
+/// An amount under one of the table's columns. A long one shrinks to fit instead of breaking.
+class _Amount extends StatelessWidget {
+  final num owed;
+  final double width;
+  final bool strong;
+  const _Amount(this.owed, {this.width = 56, this.strong = false});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: width,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(signedOwed(owed),
+              maxLines: 1, style: TextStyle(fontSize: strong ? 13 : 12, fontWeight: strong ? FontWeight.w700 : FontWeight.w600, color: owedColor(owed))),
+        ),
+      );
+}
+
+/// Opening or closing balance: water bill, deposit and both together, each under its column. Opening plus the lines
+/// makes closing, column by column.
+class _Balances extends StatelessWidget {
+  final String label;
+  final Map totals;
+  final bool closing;
+  const _Balances(this.label, this.totals, {this.closing = false});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(color: _tint, border: closing ? const Border(top: BorderSide(color: _border, width: 2)) : null),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          Expanded(
+              child: Text(label,
+                  style: TextStyle(fontSize: closing ? 13 : 12, fontWeight: closing ? FontWeight.w700 : FontWeight.w400, color: Color(closing ? CB.ink : CB.muted)))),
+          const SizedBox(width: 8),
+          _Amount(totals['water'] as num, strong: closing),
+          const SizedBox(width: 8),
+          _Amount(totals['deposit'] as num, strong: closing),
+          const SizedBox(width: 8),
+          _Amount(totals['total'] as num, width: 60, strong: closing),
+        ]),
+      );
 }
 
 class _AllRow extends StatelessWidget {
@@ -416,17 +490,9 @@ class _AllRow extends StatelessWidget {
   const _AllRow(this.l);
 
   /// One amount cell. The Total cell is bold, and shows 0 (not —) for a line that nets to nothing, like a move.
-  static Widget _amt(num? owed, {double width = 56, bool sum = false}) {
-    if (owed == null || (owed == 0 && !sum)) {
-      return SizedBox(width: width, child: const Text('—', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(CB.muted))));
-    }
-    return SizedBox(
-      width: width,
-      child: Text(owed > 0 ? '- ${amount(owed)}' : owed < 0 ? '+ ${amount(owed)}' : '0',
-          textAlign: TextAlign.right,
-          style: TextStyle(fontSize: sum ? 13 : 12, fontWeight: sum ? FontWeight.w700 : FontWeight.w600, color: Color(owed > 0 ? CB.red : owed < 0 ? CB.green : CB.muted))),
-    );
-  }
+  static Widget _amt(num? owed, {double width = 56, bool sum = false}) => owed == null || (owed == 0 && !sum)
+      ? SizedBox(width: width, child: const Text('—', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(CB.muted))))
+      : _Amount(owed, width: width, strong: sum);
 
   @override
   Widget build(BuildContext context) => Container(
@@ -722,7 +788,8 @@ class _DepositRow extends StatelessWidget {
 
 class _Mini extends StatelessWidget {
   final String label, value;
-  const _Mini(this.label, this.value);
+  final Color color;
+  const _Mini(this.label, this.value, {this.color = const Color(CB.ink)});
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -730,7 +797,7 @@ class _Mini extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(CB.muted))),
           const SizedBox(height: 2),
-          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
         ]),
       );
 }

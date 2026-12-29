@@ -46,7 +46,8 @@ class QrScreen extends ConsumerWidget {
                   SizedBox(
                     height: 40,
                     width: double.infinity,
-                    child: Stack(alignment: Alignment.center, children: [
+                    // not clipped: the back button starts 4 left of the row, in line with the one on sign-in
+                    child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
                       Positioned(left: -4, child: BackCircle(onTap: onBack)),
                       const Text('My QR code', style: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 20, color: Colors.white)),
                     ]),

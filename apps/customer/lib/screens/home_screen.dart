@@ -15,8 +15,8 @@ import 'statement_screen.dart';
 
 const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/// Home (Figma "Home - v1"): teal header (with the QR and off-day buttons), banners, wallet card, next delivery,
-/// booked off-day deliveries and the latest statement lines.
+/// Home (Figma "Home - v1"): teal header (with the QR and off-day buttons), wallet card, quick actions, next delivery,
+/// booked off-day deliveries, the latest statement lines and banners.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -48,7 +48,8 @@ class HomeScreen extends ConsumerWidget {
 
   Widget _body(BuildContext context, WidgetRef ref, Map<String, dynamic> h) {
     final c = Map<String, dynamic>.from(h['customer']);
-    final water = (h['water'] as num).toInt(), dep = (h['deposit'] as num).toInt(), total = (h['totalToPay'] as num).toInt();
+    final water = (h['water'] as num).toInt(), dep = (h['deposit'] as num).toInt();
+    final total = water + dep; // as on the statement: an advance or a refund is taken off (the API's totalToPay leaves it out)
     final pending = c['status'] == 'PENDING';
     final banners = List<Map<String, dynamic>>.from((h['banners'] as List).map((x) => Map<String, dynamic>.from(x)));
     final offDay = List<Map<String, dynamic>>.from((h['offDay'] as List).map((x) => Map<String, dynamic>.from(x)));
@@ -74,17 +75,18 @@ class HomeScreen extends ConsumerWidget {
                 style: TextStyle(fontFamily: _inter, fontSize: 14, height: 1.4, color: Color(0xFF2F5560)))),
         gap,
       ],
-      if (banners.isNotEmpty) ...[
-        BannerCarousel(
-            banners: banners,
-            onButton: (b) {
-              if (b == 'store') ref.read(tabProvider.notifier).state = 2;
-              if (b == 'prices') ref.read(tabProvider.notifier).state = 4;
-            }),
-        const SizedBox(height: 15), // dots row carries 10 of the 25 gap
-      ],
       if (!pending) ...[
-        _WalletCard(total: total, limit: h['creditLimit'] ?? 0, water: water, deposit: dep, onTopUp: () => reportPayment(context), onStatement: goStatement),
+        _WalletCard(total: total, limit: h['creditLimit'] ?? 0, water: water, deposit: dep, onTopUp: null, onStatement: goStatement),
+        gap,
+        const _SectionTitle('Quick actions'),
+        const SizedBox(height: 8),
+        _QuickActions(
+          onTab: (i) => ref.read(tabProvider.notifier).state = i,
+          onStatement: goStatement,
+          onPayment: () => toast(context, 'Payment is coming soon.'),
+          onOffDay: () => orderOffDay(context, ref),
+          onQr: () => showQr(ref),
+        ),
         gap,
         _NextDelivery(next: h['nextDelivery'], days: List<int>.from(h['deliveryDays'] ?? const [])),
         if (offDay.isNotEmpty) ...[
@@ -100,7 +102,16 @@ class HomeScreen extends ConsumerWidget {
         gap,
         _SectionTitle('Recent Statement', action: 'See all', onAction: () => goStatement('all')),
         const SizedBox(height: 8),
-        const _RecentStatement(),
+        const RecentStatement(),
+      ],
+      if (banners.isNotEmpty) ...[
+        if (!pending) gap, // the approval card above already ends with one
+        BannerCarousel(
+            banners: banners,
+            onButton: (b) {
+              if (b == 'store') ref.read(tabProvider.notifier).state = 2;
+              if (b == 'prices') ref.read(tabProvider.notifier).state = 4;
+            }),
       ],
       const SizedBox(height: 8),
     ]);
@@ -202,33 +213,45 @@ class _Card extends StatelessWidget {
       );
 }
 
-/// "Wallet balance" with Top up, then Water Bill and Deposit (tap to open that statement).
+/// "Wallet balance", with Water Bill and Deposit beside it (tap to open the statement).
+/// The Top up button is hidden for now: pass `onTopUp: () => reportPayment(context)` to show it again.
 class _WalletCard extends StatelessWidget {
   final int total, water, deposit;
   final num limit;
-  final VoidCallback onTopUp;
+  final VoidCallback? onTopUp;
   final void Function(String kind) onStatement;
   const _WalletCard({required this.total, required this.limit, required this.water, required this.deposit, required this.onTopUp, required this.onStatement});
 
   @override
   Widget build(BuildContext context) => _Card(
-        padding: const EdgeInsets.fromLTRB(18, 15, 18, 6),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
             Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Wallet balance', style: TextStyle(fontFamily: _inter, fontSize: 12, color: Color(CB.muted))),
               const SizedBox(height: 2),
-              Text(amount(total), style: const TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 26, color: Color(CB.teal))),
+              Text(signedOwed(total), style: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 26, color: total == 0 ? const Color(CB.teal) : owedColor(total))),
               const SizedBox(height: 2),
-              Text(total > 0 ? 'Top up to clear due · limit ${amount(limit)}' : 'Credit limit ${amount(limit)}', style: const TextStyle(fontFamily: _inter, fontSize: 11, color: Color(CB.muted))),
+              Text(total > 0 ? '${onTopUp == null ? 'Payment due' : 'Top up to clear due'} · limit ${amount(limit)}' : 'Credit limit ${amount(limit)}', style: const TextStyle(fontFamily: _inter, fontSize: 11, color: Color(CB.muted))),
             ])),
-            const SizedBox(width: 12),
+            const SizedBox(width: 16),
+            Expanded(
+                child: Container(
+              padding: const EdgeInsets.only(left: 16),
+              decoration: const BoxDecoration(border: Border(left: BorderSide(color: _border))),
+              child: Column(children: [
+                _Breakdown(water < 0 ? 'Water advance' : 'Water Bill', water, () => onStatement('all')),
+                _Breakdown(deposit < 0 ? 'Deposit refund' : 'Deposit', deposit, () => onStatement('all')),
+              ]),
+            )),
+          ]),
+          if (onTopUp != null) ...[
+            const SizedBox(height: 10),
             FilledButton(
               onPressed: onTopUp,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
                 backgroundColor: const Color(CB.teal),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
@@ -238,25 +261,87 @@ class _WalletCard extends StatelessWidget {
                 Text('Top up', style: TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 15)),
               ]),
             ),
-          ]),
-          const SizedBox(height: 10),
-          Container(
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: _divider))),
-            child: Row(children: [
-              Expanded(child: _Breakdown('Water Bill', water, () => onStatement('all'))),
-              const SizedBox(width: 28),
-              Expanded(child: _Breakdown('Deposit', deposit, () => onStatement('all'))),
-            ]),
-          ),
+          ],
           if (water < 0 || deposit < 0)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
                   [if (water < 0) 'Your water advance of ${pkr(water)} pays for your next deliveries.', if (deposit < 0) 'Cyan Bay owes you ${pkr(deposit)} of deposit for bottles you returned.']
                       .join(' '),
                   style: const TextStyle(fontFamily: _inter, fontSize: 12, color: Color(CB.green))),
             ),
         ]),
+      );
+}
+
+/// Shortcuts to the other tabs, the Bottles and Points statements, off-day orders and the QR code (Payment is not
+/// ready yet, so it is grey and only says so): three in a row, styled like the
+/// branch app's "New transaction" tiles.
+class _QuickActions extends StatelessWidget {
+  final void Function(int tab) onTab;
+  final void Function(String kind) onStatement;
+  final VoidCallback onPayment, onOffDay, onQr;
+  const _QuickActions({required this.onTab, required this.onStatement, required this.onPayment, required this.onOffDay, required this.onQr});
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = [
+      _ActionTile('statement', 'Statement', 'Bills and payments', const Color(0xFFDCEFFB), const Color(0xFF1D5F99), () => onStatement('all')),
+      _ActionTile('shop', 'Shop', 'Pay cash or points', const Color(0xFFE3F3F5), const Color(CB.teal), () => onTab(2)),
+      _ActionTile('alerts', 'Notifications', 'Your messages', const Color(0xFFFDECEC), const Color(CB.red), () => onTab(3)),
+      _ActionTile('profile', 'Profile', 'Your account', const Color(0xFFE8F6EC), const Color(CB.green), () => onTab(4)),
+      _ActionTile('bottle', 'Bottles', '19L with you', const Color(0xFFFFF1DC), const Color(CB.amber), () => onStatement('bottles')),
+      _ActionTile('points', 'Points', 'Earned and used', const Color(0xFFEFEDFF), const Color(CB.purple), () => onStatement('points')),
+      _ActionTile('wallet', 'Payment', 'Coming soon', _divider, const Color(CB.muted), onPayment),
+      _ActionTile('calendar_plus', 'Off Day Delivery', 'Order an extra day', const Color(0xFFDCEFFB), const Color(0xFF1D5F99), onOffDay),
+      _ActionTile('qr', 'My QR Code', 'Show to the rider', const Color(0xFFE3F3F5), const Color(CB.teal), onQr),
+    ];
+    Widget row(List<Widget> three) => IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = 0; i < three.length; i++) ...[if (i > 0) const SizedBox(width: 10), Expanded(child: three[i])],
+          ]),
+        );
+    return Column(children: [
+      for (var i = 0; i < tiles.length; i += 3) ...[if (i > 0) const SizedBox(height: 10), row(tiles.sublist(i, i + 3))],
+    ]);
+  }
+}
+
+class _ActionTile extends StatelessWidget {
+  final String icon, label, hint;
+  final Color background, color;
+  final VoidCallback onTap;
+  const _ActionTile(this.icon, this.label, this.hint, this.background, this.color, this.onTap);
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        child: Material(
+          color: Colors.white,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: _border)),
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 104),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+                  alignment: Alignment.center,
+                  child: SvgIcon(icon, size: 22, color: color),
+                ),
+                const SizedBox(height: 6),
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label, maxLines: 1, softWrap: false, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(CB.ink)))),
+                const SizedBox(height: 4),
+                Text(hint, textAlign: TextAlign.center, style: const TextStyle(fontFamily: _inter, fontSize: 10, color: Color(CB.muted))),
+              ]),
+            ),
+          ),
+        ),
       );
 }
 
@@ -271,8 +356,12 @@ class _Breakdown extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(children: [
-            Expanded(child: Text(label, style: const TextStyle(fontFamily: _inter, fontSize: 14, color: Color(CB.ink)))),
-            Text(amount(value), style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 14, color: Color(CB.teal))),
+            // Shrinks rather than breaking the word when a narrow phone shows a large amount.
+            Expanded(
+                child: FittedBox(
+                    fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(label, style: const TextStyle(fontFamily: _inter, fontSize: 14, color: Color(CB.ink))))),
+            const SizedBox(width: 8),
+            Text(signedOwed(value), style: TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 14, color: owedColor(value))),
           ]),
         ),
       );
@@ -339,65 +428,6 @@ class _SectionTitle extends StatelessWidget {
             ),
           ),
       ]);
-}
-
-/// The 3 newest lines of the cash statement, as in Figma: icon, what, date, amount (red charge, green payment), balance.
-class _RecentStatement extends ConsumerWidget {
-  const _RecentStatement();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(statementProvider(null)).when(
-        loading: () => const _Card(child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)))),
-        error: (e, _) => _Card(child: Text('$e', style: const TextStyle(fontFamily: _inter, fontSize: 13, color: Color(CB.muted)))),
-        data: (s) {
-          final rows = List<Map>.from(s['rows']).take(3).toList();
-          return _Card(
-            padding: EdgeInsets.zero,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (rows.isEmpty)
-                const Padding(
-                    padding: EdgeInsets.all(14), child: Text('Nothing yet. Your deliveries and payments will show here.', style: TextStyle(fontFamily: _inter, fontSize: 13, color: Color(CB.muted)))),
-              for (var i = 0; i < rows.length; i++) _StatementLine(r: rows[i], first: i == 0),
-            ]),
-          );
-        },
-      );
-}
-
-class _StatementLine extends StatelessWidget {
-  final Map r;
-  final bool first;
-  const _StatementLine({required this.r, required this.first});
-  @override
-  Widget build(BuildContext context) {
-    final charge = (r['debit'] as num) > 0;
-    final bal = r['balance'] as num;
-    return Container(
-      decoration: BoxDecoration(border: first ? null : const Border(top: BorderSide(color: _divider))),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      child: Row(children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(color: Color(charge ? 0xFFE8F1FB : 0xFFE8F6EC), shape: BoxShape.circle),
-          alignment: Alignment.center,
-          child: SvgIcon(charge ? 'truck' : 'wallet', size: 18, color: Color(charge ? 0xFF1D5F99 : CB.green)),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(statementTitle(r), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(CB.ink))),
-          const SizedBox(height: 2),
-          Text(shortDate(r['postingDate']), style: const TextStyle(fontFamily: _inter, fontSize: 12, color: Color(CB.muted))),
-        ])),
-        const SizedBox(width: 12),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(amount(charge ? r['debit'] : r['credit']), style: TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(charge ? CB.red : CB.green))),
-          const SizedBox(height: 2),
-          Text(bal < 0 ? 'Advance ${amount(bal)}' : 'Bal ${amount(bal)}', style: const TextStyle(fontFamily: _inter, fontSize: 11, color: Color(CB.muted))),
-        ]),
-      ]),
-    );
-  }
 }
 
 /// A booked off-day delivery, with Cancel while it is still allowed.

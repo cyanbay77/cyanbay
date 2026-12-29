@@ -300,7 +300,8 @@ class _Heading extends StatelessWidget {
 }
 
 /// Label above a 48-high white field with a soft border (Figma component "Input").
-class _Field extends StatelessWidget {
+/// A password field ([obscure]) gets an eye button that shows or hides what was typed.
+class _Field extends StatefulWidget {
   final String label, hint;
   final TextEditingController controller;
   final TextInputType? keyboard;
@@ -309,28 +310,51 @@ class _Field extends StatelessWidget {
   final VoidCallback? onSubmitted;
   const _Field({required this.label, required this.hint, required this.controller, this.keyboard, this.obscure = false, this.capitalize = false, this.maxLength, this.onSubmitted});
 
+  @override
+  State<_Field> createState() => _FieldState();
+}
+
+class _FieldState extends State<_Field> {
+  bool _visible = false;
+
+  // Flutter can reuse this state for another field when the screen changes; a password always starts hidden.
+  @override
+  void didUpdateWidget(_Field old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) _visible = false;
+  }
+
   static OutlineInputBorder _border(Color c, [double w = 1]) => OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c, width: w));
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
+        Text(widget.label, style: const TextStyle(fontFamily: _inter, fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF2F5560))),
         const SizedBox(height: 6),
         TextField(
-          controller: controller,
-          keyboardType: keyboard,
-          obscureText: obscure,
-          maxLength: maxLength,
-          textCapitalization: capitalize ? TextCapitalization.words : TextCapitalization.none,
-          onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+          controller: widget.controller,
+          keyboardType: widget.keyboard,
+          obscureText: widget.obscure && !_visible,
+          autocorrect: !widget.obscure,
+          enableSuggestions: !widget.obscure,
+          maxLength: widget.maxLength,
+          textCapitalization: widget.capitalize ? TextCapitalization.words : TextCapitalization.none,
+          onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
           style: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(CB.ink)),
           decoration: InputDecoration(
-            hintText: hint,
+            hintText: widget.hint,
             hintStyle: const TextStyle(fontFamily: _inter, fontSize: 16, color: Color(0xFF8AA0A6)),
             counterText: '',
             filled: true,
             fillColor: Colors.white,
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            suffixIcon: !widget.obscure
+                ? null
+                : IconButton(
+                    onPressed: () => setState(() => _visible = !_visible),
+                    icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 22, color: const Color(CB.muted)),
+                    tooltip: _visible ? 'Hide password' : 'Show password',
+                  ),
             enabledBorder: _border(const Color(0xFFC6D7DB)),
             focusedBorder: _border(const Color(CB.teal), 1.5),
             border: _border(const Color(0xFFC6D7DB)),

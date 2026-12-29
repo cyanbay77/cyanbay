@@ -15,7 +15,7 @@ final alertsProvider = FutureProvider.autoDispose((ref) async => _l(await Api.i.
 final storeItemsProvider = FutureProvider.autoDispose((ref) async => _l(await Api.i.get('/me/store/items')));
 final myOrdersProvider = FutureProvider.autoDispose((ref) async => _l(await Api.i.get('/me/store/orders')));
 
-/// Which tab is open (0 Home, 1 Statement, 2 Store, 3 Alerts, 4 Profile) and which statement.
+/// Which tab is open (0 Home, 1 Statement, 2 Store, 3 Notifications, 4 Profile) and which statement.
 final tabProvider = StateProvider<int>((ref) => 0);
 final statementKindProvider = StateProvider<String>((ref) => 'all');
 
