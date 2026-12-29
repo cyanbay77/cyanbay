@@ -32,8 +32,11 @@ export class CustomersService {
   async list(actor: Actor, q: { q?: string; status?: CustomerStatus; areaId?: string; take?: number; skip?: number }) {
     const text = String(q.q || '').trim();
     if (actor.role === 'BRANCH_REP' && text.length < 2) return { total: 0, rows: [] }; // reps find a customer by search (counter)
+    // names in any order, "CB000110" or "CB 110" for CB-000110, and +92 / 0092 / 92 for a leading 0
+    const words = text.split(/\s+/), cb = /^cb[\s-]*(\d+)$/i.exec(text)?.[1];
+    const intl = /^[+\d\s()-]+$/.test(text) ? /^(?:00)?92(3\d+)$/.exec(text.replace(/\D/g, ''))?.[1] : undefined;
     const where: Prisma.CustomerWhereInput = { AND: [await this.scope(actor), q.status ? { status: q.status } : {}, q.areaId ? { areaId: q.areaId } : {},
-      text ? { OR: [{ name: { contains: text, mode: 'insensitive' } }, { number: { contains: text, mode: 'insensitive' } }, { phone: { contains: text.replace(/\D/g, '') || text } }, { idn: { contains: text, mode: 'insensitive' } }] } : {}] };
+      text ? { OR: [{ AND: words.map((w) => ({ name: { contains: w, mode: 'insensitive' as const } })) }, ...(cb ? [{ number: { contains: cb } }] : []), ...(intl ? [{ phone: { contains: '0' + intl } }] : []), { number: { contains: text, mode: 'insensitive' } }, { phone: { contains: text.replace(/\D/g, '') || text } }, { idn: { contains: text, mode: 'insensitive' } }] } : {}] };
     const [total, rows] = await Promise.all([
       this.prisma.customer.count({ where }),
       this.prisma.customer.findMany({ where, include: { area: true }, orderBy: { number: 'asc' }, take: Math.min(q.take ?? 50, 500), skip: q.skip ?? 0 }),

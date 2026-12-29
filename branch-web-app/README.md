@@ -26,7 +26,7 @@ Only branch reps with a branch can sign in. With the demo data: `03007778888`, p
 | Sign in, first sign-in by SMS code | `screens/SignIn.tsx` | `/auth/staff/login`, `/auth/otp/*`, `/auth/me`, `/auth/logout` |
 | Location | `location.tsx` | `/branch/location` |
 | Home | `screens/Home.tsx` | `/branch/home` |
-| Refill, sell, collect cash, rent out, receive back, expense; corrections | `screens/TxForm.tsx` | `/branch/counter-sales`, `payments`, `rentals`, `rental-returns`, `expenses`, `entries/:id`, `blocked-sales` |
+| Refill, sell, collect cash, rent out, receive back, cash give, expense; corrections | `screens/TxForm.tsx` | `/branch/counter-sales`, `payments`, `rentals`, `rental-returns`, `refunds`, `expenses`, `entries/:id`, `blocked-sales` |
 | Find a customer, scan QR | `screens/CustomerBox.tsx`, `Scanner.tsx` | `/customers`, `/branch/customers/:number` |
 | Today's entries | `screens/Entries.tsx` | `/branch/entries` |
 | Cash and inventory ledger | `screens/Ledger.tsx` | `/branch/ledger`, `/branch/stock-ledger` |
