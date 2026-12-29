@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { pkr, todayPk } from '../format';
-import { Card, Empty, Page, Stat, confirmAction, fail, ok } from '../components/ui';
+import { Actions, Card, Empty, Page, Stat, confirmAction, fail, ok } from '../components/ui';
 import { custLabel, dateLabel } from '../format';
 import CustomerPicker from '../components/CustomerPicker';
 
@@ -37,7 +37,8 @@ export default function Bank() {
       <Notices can={can} />
       {can && <Card>
         <Stack>
-          <Group wrap="wrap">
+          <Text fw={600} fz={15}>New transaction or expense</Text>
+          <Group wrap="wrap" gap={20}>
             <SegmentedControl value={acc} onChange={setAcc} data={[{ value: 'jazz', label: 'JazzCash' }, { value: 'bank', label: 'Bank' }]} />
             <SegmentedControl value={kind} onChange={setKind} data={[{ value: 'receipt', label: 'Money in' }, { value: 'expense', label: 'Expense' }, { value: 'toOwner', label: 'Transfer to owner' }]} />
           </Group>
@@ -50,7 +51,7 @@ export default function Bank() {
           {kind === 'receipt' && <Text size="xs" c="dimmed">A customer's payment clears his water bill first, then his deposit due; the rest is an advance. Without a customer it is other income.</Text>}
           {kind === 'expense' && <Select label="Category" data={(cats.data ?? []).map((c) => ({ value: c.code, label: c.name }))} value={cat} onChange={setCat} />}
           <TextInput label="Note" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
-          <Group><Button onClick={save} disabled={!amount}>Save</Button></Group>
+          <Actions><Button onClick={save} disabled={!amount}>Save</Button></Actions>
         </Stack>
       </Card>}
     </Page>
@@ -64,18 +65,18 @@ function Notices({ can }: { can: boolean }) {
   const done = () => { qc.invalidateQueries({ queryKey: ['notices'] }); qc.invalidateQueries({ queryKey: ['accounts'] }); };
   return (
     <Card>
-      <Text fw={600} mb="xs">Payment notices from customers</Text>
-      <Stack>
+      <Text fw={600} fz={15} mb="sm">Payment notices from customers</Text>
+      <div className="cb-list">
         {data.map((n) => (
           <Group key={n.id} justify="space-between" wrap="wrap">
             <div><Text fw={600}>{custLabel(n.customer)}</Text><Text size="sm">{pkr(n.amount)} by {n.method === 'jazz' ? 'JazzCash' : 'bank transfer'} on {dateLabel(n.paidOn)}{n.reference ? ' · ' + n.reference : ''}</Text></div>
-            {!can ? <Text size="sm" c="orange">Waiting for the accountant</Text> : <Group>
+            {!can ? <Text size="sm" c="orange">Waiting for the accountant</Text> : <Actions>
               <Button onClick={() => confirmAction('Confirm this payment?', `${pkr(n.amount)} is posted to ${n.method === 'jazz' ? 'JazzCash' : 'bank'} for ${n.customer.name} (water bill first, then deposit).`, 'Confirm', async () => { try { await post(`/payment-notices/${n.id}/confirm`); ok('Payment posted.'); done(); } catch (e) { fail(e); } }, false)}>Received</Button>
               <Button color="red" variant="light" onClick={() => { let note = ''; confirmAction('Mark as not received?', <Stack><Text size="sm">The customer is told to check the details.</Text><TextInput label="Note" onChange={(e) => (note = e.currentTarget.value)} /></Stack>, 'Not received', async () => { try { await post(`/payment-notices/${n.id}/not-received`, { note }); ok('Customer told.'); done(); } catch (e) { fail(e); } }); }}>Not received</Button>
-            </Group>}
+            </Actions>}
           </Group>))}
         {!data.length && <Empty>No payment notices waiting.</Empty>}
-      </Stack>
+      </div>
     </Card>
   );
 }

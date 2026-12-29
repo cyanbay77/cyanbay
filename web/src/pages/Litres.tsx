@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, post } from '../api';
 import { useAuth } from '../auth';
 import { addDays, dateLabel, dayLabel, monthLabel, num, pkr, prevMonth, signed, thisMonth, todayPk } from '../format';
-import { Bar, Card, Csv, Empty, Filter, FromTo, R, Stat, StatusBadge, Th, TreeRow, TreeTable, confirmAction, fail, ok } from '../components/ui';
+import { Actions, Bar, Card, Csv, Empty, Filter, FromTo, R, Stat, StatusBadge, Th, TreeRow, TreeTable, confirmAction, fail, ok } from '../components/ui';
 
 const monday = (d: string) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
 const VIEWS = { day: (d: string) => d, week: monday, month: (d: string) => d.slice(0, 7) };
@@ -45,22 +45,23 @@ export default function Litres() {
   const name = (list: any[] | undefined, id: string | null) => list?.find((x) => x.id === id)?.name ?? '';
   return (
     <Stack>
-      <Card><Group align="flex-end" wrap="wrap">
+      <Card p="sm"><Group align="flex-end" wrap="wrap">
         <FromTo {...{ from, to, setFrom, setTo }} />
-        <div><Text size="sm" fw={500}>View</Text><SegmentedControl value={view} onChange={(v) => setView(v as View)} data={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }]} /></div>
+        <div><span className="cb-label">View</span><SegmentedControl value={view} onChange={(v) => setView(v as View)} data={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }]} /></div>
         <Filter label="Branch" data={(data?.branches ?? []).map((b: any) => ({ value: b.id, label: b.name }))} value={f.branch} onChange={(v) => setF({ ...f, branch: v })} />
         <Filter label="Service area" data={[...(data?.areas ?? []).map((x: any) => ({ value: x.id, label: x.name })), { value: 'COUNTER', label: 'Counter (walk-in)' }]} value={f.area} onChange={(v) => setF({ ...f, area: v })} />
         <Filter label="Bottle type" data={(data?.products ?? []).map((p: any) => ({ value: p.id, label: p.name }))} value={f.product} onChange={(v) => setF({ ...f, product: v })} />
-        <div><Text size="sm" fw={500}>Chart labels</Text><SegmentedControl value={marks} onChange={setMarks} data={[{ value: 'litres', label: 'Litres' }, { value: 'both', label: 'Dates and litres' }]} /></div>
-        {(f.branch.length || f.area.length || f.product.length) > 0 && <Button variant="subtle" onClick={() => setF({ branch: [], area: [], product: [] })}>Clear filters</Button>}
-        <div style={{ marginLeft: 'auto' }}><Csv name={`litres-sold-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, Branch: name(data?.branches, r.branchId), 'Service area': r.areaId === 'COUNTER' ? 'Counter (walk-in)' : name(data?.areas, r.areaId), 'Bottle type': name(data?.products, r.productId), Litres: r.litres, 'Sales PKR': r.sales }))} /></div>
+        <div><span className="cb-label">Chart labels</span><SegmentedControl value={marks} onChange={setMarks} data={[{ value: 'litres', label: 'Litres' }, { value: 'both', label: 'Dates and litres' }]} /></div>
+        <Actions>{(f.branch.length || f.area.length || f.product.length) > 0 && <Button variant="subtle" onClick={() => setF({ branch: [], area: [], product: [] })}>Clear filters</Button>}
+          <Csv name={`litres-sold-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, Branch: name(data?.branches, r.branchId), 'Service area': r.areaId === 'COUNTER' ? 'Counter (walk-in)' : name(data?.areas, r.areaId), 'Bottle type': name(data?.products, r.productId), Litres: r.litres, 'Sales PKR': r.sales }))} />
+        </Actions>
       </Group></Card>
-      <SimpleGrid cols={{ base: 1, xs: 2 }}><Stat label="Litres" value={num(total.litres) + ' L'} /><Stat label="Sales" value={pkr(total.sales)} sub="A no-QR sale's amount shows once it is allocated to a customer." /></SimpleGrid>
+      <SimpleGrid cols={{ base: 1, xs: 2 }}><Stat look="small" label="Litres" value={num(total.litres) + ' L'} /><Stat look="small" label="Sales" value={pkr(total.sales)} sub="A no-QR sale's amount shows once it is allocated to a customer." /></SimpleGrid>
       <Card>
         <Text fw={600} mb="sm">Litres sold per {view}{bars.length === 31 ? ` · last 31 ${view}s` : ''}</Text>
         {rows.length ? <Bars data={bars} view={view} dates={marks === 'both'} /> : <Empty>No sales in this period.</Empty>}
       </Card>
-      {rows.length > 0 && <Card><Text fw={600} mb="xs">Breakdown (litres)</Text><TreeTable first="Month › week › day" columns={[...products.map((p) => p.name), 'Total litres', 'Sales PKR']} rows={tree} open={[thisMonth()]} /></Card>}
+      {rows.length > 0 && <TreeTable head={<Text fw={600} fz={15}>Breakdown (litres)</Text>} first="Month › week › day" columns={[...products.map((p) => p.name), 'Total litres', 'Sales PKR']} rows={tree} open={[thisMonth()]} />}
       <SystemVsMeter />
     </Stack>
   );
@@ -70,13 +71,13 @@ export default function Litres() {
 function Bars({ data, view, dates }: { data: { key: string; litres: number; sales: number }[]; view: View; dates: boolean }) {
   const max = Math.max(1, ...data.map((d) => d.litres)), H = 200;
   return (
-    <ScrollArea type="auto"><div style={{ minWidth: data.length * 34, paddingTop: 18 }}>
+    <ScrollArea type="auto"><div style={{ minWidth: data.length * 30, paddingTop: 18, paddingBottom: 12 }}>
       <div style={{ position: 'relative', height: H, display: 'flex', alignItems: 'flex-end', gap: 2, borderBottom: '1px solid var(--mantine-color-gray-4)', backgroundImage: 'linear-gradient(var(--mantine-color-gray-2) 1px, transparent 1px)', backgroundSize: '100% 25%' }}>
         {data.map((d) => (
           <Tooltip key={d.key} withArrow label={<><b>{label(view, d.key)}</b><br />{num(d.litres)} L · {pkr(d.sales)}</>}>
             <div tabIndex={0} aria-label={`${label(view, d.key)}: ${num(d.litres)} litres`} style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
-              {d.litres > 0 && <Text fz={11} c="dimmed" lh={1.4}>{compact(d.litres)}</Text>}
-              <div style={{ width: '70%', maxWidth: 24, height: Math.max(d.litres ? 2 : 0, (d.litres / max) * (H - 20)), background: '#099268', borderRadius: '4px 4px 0 0' }} />
+              {d.litres > 0 && <Text fz={10} fw={700} lh={1.4}>{compact(d.litres)}</Text>}
+              <div style={{ width: '70%', maxWidth: 24, height: Math.max(d.litres ? 2 : 0, (d.litres / max) * (H - 20)), background: '#0E6E7C', borderRadius: '4px 4px 0 0' }} />
             </div>
           </Tooltip>))}
       </div>
@@ -86,7 +87,7 @@ function Bars({ data, view, dates }: { data: { key: string; litres: number; sale
   );
 }
 
-const ST: Record<string, [string, string]> = { ok: ['Within limit', 'teal'], over: ['Over limit', 'red'], counted: ['In the next reading', 'gray'], waiting: ['Waiting for day close', 'gray'] };
+const ST: Record<string, [string, string]> = { ok: ['Within limit', 'green'], over: ['Over limit', 'red'], counted: ['In the next reading', 'gray'], waiting: ['Waiting for day close', 'gray'] };
 
 function SystemVsMeter() {
   const [from, setFrom] = useState(addDays(todayPk(), -29));
@@ -96,26 +97,28 @@ function SystemVsMeter() {
   const rows: any[] = (data?.rows ?? []).filter((r: any) => !branch || r.branchId === branch), read = rows.filter((r) => r.diff != null);
   const sum = (k: string) => read.reduce((s, r) => s + r[k], 0), sold = sum('sold'), diff = sum('diff'), over = rows.filter((r) => r.status === 'over').length;
   return (
-    <Card><Stack gap="sm">
+    <Stack>
+      <div><h2 className="cb-h2">System vs meter</h2><Text size="xs" c="dimmed" mt={4}>Litres pumped (closing less opening reading) against litres sold in the system. After days without a reading, the next one covers them all.</Text></div>
+      <Card p="sm"><Stack gap={12}>
       <Bar>
-        <div><Text fw={600}>System vs meter</Text><Text size="xs" c="dimmed">Litres pumped (closing less opening reading) against litres sold in the system. After days without a reading, the next one covers them all.</Text></div>
-        <Group align="flex-end"><FromTo {...{ from, to, setFrom, setTo }} /><Csv name={`system-vs-meter-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, 'Covers since': r.since ?? r.date, Branch: r.branch, 'Opening meter': r.open, 'Closing meter': r.close ?? '', 'Pumped (L)': r.pumped ?? '', 'Sold in system (L)': r.sold, 'Difference (L)': r.diff ?? '', '%': r.pct ?? '', 'Accepted (L)': r.allowed, Status: ST[r.status][0], Reason: r.reason ?? '' }))} /></Group>
+        <Group align="flex-end"><FromTo {...{ from, to, setFrom, setTo }} /></Group><Csv name={`system-vs-meter-${from}-to-${to}`} rows={() => rows.map((r) => ({ Date: r.date, 'Covers since': r.since ?? r.date, Branch: r.branch, 'Opening meter': r.open, 'Closing meter': r.close ?? '', 'Pumped (L)': r.pumped ?? '', 'Sold in system (L)': r.sold, 'Difference (L)': r.diff ?? '', '%': r.pct ?? '', 'Accepted (L)': r.allowed, Status: ST[r.status][0], Reason: r.reason ?? '' }))} />
       </Bar>
-      {(data?.branches ?? []).length > 1 && <Group gap="xs">{[{ id: null, name: 'All branches' }, ...data.branches].map((b: any) => <Button key={b.id ?? 'all'} size="xs" radius="xl" variant={branch === b.id ? 'filled' : 'default'} aria-pressed={branch === b.id} onClick={() => setBranch(b.id)}>{b.name}</Button>)}</Group>}
+      {(data?.branches ?? []).length > 1 && <Group gap={6}>{[{ id: null, name: 'All branches' }, ...data.branches].map((b: any) => <button type="button" key={b.id ?? 'all'} className="cb-toggle" aria-pressed={branch === b.id} onClick={() => setBranch(b.id)}>{b.name}</button>)}</Group>}
+      </Stack></Card>
       <SimpleGrid cols={{ base: 2, md: 4 }}>
-        <Stat label="Pumped (meter)" value={signed(sum('pumped')) + ' L'} /><Stat label="Sold (system)" value={num(sold) + ' L'} sub="Up to each reading" />
-        <Stat label="Difference" value={signed(diff) + ' L'} sub={sold ? `${signed(Math.round((diff / sold) * 1000) / 10)}% of litres sold` : undefined} /><Stat label="Days to check" value={over} color={over ? 'red' : undefined} />
+        <Stat look="small" label="Pumped (meter)" value={signed(sum('pumped')) + ' L'} /><Stat look="small" label="Sold (system)" value={num(sold) + ' L'} sub="Up to each reading" />
+        <Stat look="small" label="Difference" value={signed(diff) + ' L'} sub={sold ? `${signed(Math.round((diff / sold) * 1000) / 10)}% of litres sold` : undefined} /><Stat look="small" label="Days to check" value={over} color={over ? 'red' : undefined} />
       </SimpleGrid>
-      {rows.length ? <ScrollArea><Table striped miw={960} verticalSpacing={6} fz="sm">
+      {rows.length ? <Card flush><ScrollArea><Table miw={960}>
         <Table.Thead><Table.Tr><Th>Date</Th><Th>Branch</Th><Th right>Opening meter</Th><Th right>Closing meter</Th><Th right>Pumped</Th><Th right>Sold in system</Th><Th right>Difference</Th><Th right>%</Th><Th right>Accepted</Th><Th>Status</Th></Table.Tr></Table.Thead>
         <Table.Tbody>{rows.map((r) => <Table.Tr key={r.date + r.branchId}>
           <Table.Td style={{ whiteSpace: 'nowrap' }}>{dateLabel(r.date)}{r.since && <Text size="xs" c="dimmed">since {dateLabel(r.since)}</Text>}</Table.Td><Table.Td>{r.branch}</Table.Td><R>{num(r.open)}</R><R>{r.close == null ? '–' : num(r.close)}</R><R>{r.pumped == null ? '–' : signed(r.pumped)}</R><R>{num(r.sold)}</R>
           <R c={r.status === 'over' ? 'red.7' : undefined}>{r.diff == null ? '–' : signed(r.diff)}</R><R>{r.pct == null ? '–' : signed(r.pct)}</R><R>±{num(r.allowed)} L ({r.allowedPct}%)</R>
           <Table.Td><StatusBadge color={ST[r.status][1]}>{ST[r.status][0]}</StatusBadge>{r.reason && <Text size="xs" c="dimmed">Reason: {r.reason}</Text>}</Table.Td>
         </Table.Tr>)}</Table.Tbody>
-      </Table></ScrollArea> : <Empty>No readings or sales at a branch with a meter in these days.</Empty>}
+      </Table></ScrollArea></Card> : <Empty>No readings or sales at a branch with a meter in these days.</Empty>}
       <ReadingForm branches={data?.branches ?? []} />
-    </Stack></Card>
+    </Stack>
   );
 }
 
@@ -133,12 +136,12 @@ function ReadingForm({ branches }: { branches: any[] }) {
     try { await post('/reports/meter', { branchId, date, reading, note: note || undefined }); ok('Reading saved.'); setReading(''); setNote(''); qc.invalidateQueries({ queryKey: ['meter-daily'] }); } catch (e) { fail(e); }
   }, false);
   return (
-    <Group align="flex-end" wrap="wrap">
+    <Group className="cb-bar" align="flex-end" wrap="wrap">
       <Select label="Add or correct a reading" w={200} value={branchId} onChange={setPicked} data={branches.map((b) => ({ value: b.id, label: b.name }))} allowDeselect={false} />
       <TextInput type="date" label="Date" value={date} max={todayPk()} onChange={(e) => setDate(e.currentTarget.value)} />
       <NumberInput label="Meter reading (L)" w={170} value={reading} min={0} thousandSeparator="," allowDecimal={false} onChange={(v) => setReading(v === '' ? '' : Number(v))} />
       <TextInput label="Reason (if over the limit)" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
-      <Button disabled={reading === ''} onClick={save}>Save reading</Button>
+      <Button ml="auto" disabled={reading === ''} onClick={save}>Save reading</Button>
     </Group>
   );
 }

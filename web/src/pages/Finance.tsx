@@ -3,10 +3,10 @@ import { Group, Stack, Text, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { amount, lastDay, monthLabel, prevMonth, thisMonth } from '../format';
-import { Bar, Card, Csv, TreeRow, TreeTable } from '../components/ui';
+import { Bar, Csv, TreeRow, TreeTable } from '../components/ui';
 
 const total = (vs: number[]) => vs.reduce((s, v) => s + v, 0);
-const cells = (vs: number[], sum = true) => [...[...vs].reverse(), ...(sum ? [total(vs)] : [])].map((v, i) => <Text key={i} span inherit c={v < 0 ? 'red.7' : undefined}>{amount(v)}</Text>); // latest month first
+const cells = (vs: number[], sum = true, tone?: string) => [...[...vs].reverse(), ...(sum ? [total(vs)] : [])].map((v, i) => <Text key={i} span inherit c={tone === 'net' ? (v < 0 ? 'red.7' : 'green') : tone ?? (v < 0 ? 'red.7' : undefined)}>{amount(v)}</Text>); // latest month first
 const heads = (months: string[]) => [...[...months].reverse().map((m) => monthLabel(m) + (m === thisMonth() ? ' (to date)' : '')), 'Total'];
 const csvCells = (months: string[], vs: number[], sum = true) => ({ ...Object.fromEntries([...months].reverse().map((m) => [m, vs[months.indexOf(m)]])), Total: sum ? total(vs) : '' });
 const Months = ({ to, setTo }: { to: string; setTo: (m: string) => void }) => <TextInput type="month" label="12 months ending" value={to} max={thisMonth()} onChange={(e) => e.currentTarget.value && setTo(e.currentTarget.value)} />;
@@ -21,7 +21,7 @@ export function ProfitLoss() {
     return [
       { id: 'sales', label: 'Sales', values: cells(data.totals.revenue), children: kids(data.revenue), bold: true },
       { id: 'expenses', label: 'Expenses', values: cells(data.totals.expenses), children: kids(data.expenses), bold: true },
-      { id: 'net', label: 'Net profit', values: cells(data.totals.net), bold: true },
+      { id: 'net', label: 'Net profit', values: cells(data.totals.net, true, 'net'), bold: true, total: true },
     ];
   }, [data, to]);
   return (
@@ -30,7 +30,7 @@ export function ProfitLoss() {
       ...data.revenue.map((r: any) => ({ Section: 'Sales', Line: r.name, ...csvCells(data.months, r.values) })), { Section: 'Sales', Line: 'Total sales', ...csvCells(data.months, data.totals.revenue) },
       ...data.expenses.map((r: any) => ({ Section: 'Expenses', Line: r.name, ...csvCells(data.months, r.values) })), { Section: 'Expenses', Line: 'Total expenses', ...csvCells(data.months, data.totals.expenses) },
       { Section: '', Line: 'Net profit', ...csvCells(data.months, data.totals.net) }]} />}</Bar>
-      {data && <Card><TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['sales', 'expenses']} /></Card>}
+      {data && <TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['sales', 'expenses']} />}
       <Text size="xs" c="dimmed">By posting date. Sales count when water is delivered or sold, not when cash comes in. Deposits are held for the customer, so they are not sales. Press an account to open its ledger.</Text>
     </Stack>
   );
@@ -47,10 +47,10 @@ export function CashFlow() {
     const flow = (n: Node, id: string): TreeRow => ({ id, label: n.label, values: cells(n.values), children: n.children?.map((c) => flow(c, id + '/' + c.label)) });
     const held = (k: 'opening' | 'closing') => data.holders.map((h: any) => ({ id: k + h.code, label: h.name, values: [...cells(h[k], false), ''], to: '/ledgers?code=' + encodeURIComponent(h.code) }));
     return [
-      { id: 'opening', label: 'Opening cash', values: [...cells(data.opening, false), ''], children: held('opening'), bold: true },
-      { ...flow({ ...data.moneyIn, label: 'Money in' }, 'in'), bold: true }, { ...flow({ ...data.moneyOut, label: 'Money out' }, 'out'), bold: true },
-      { id: 'net', label: 'Net cash flow', values: cells(data.net), bold: true },
-      { id: 'closing', label: 'Closing cash', values: [...cells(data.closing, false), ''], children: held('closing'), bold: true },
+      { id: 'opening', label: 'Opening cash', values: [...cells(data.opening, false), ''], children: held('opening'), bold: true, total: true },
+      { ...flow({ ...data.moneyIn, label: 'Money in' }, 'in'), values: cells(data.moneyIn.values, true, 'green'), bold: true }, { ...flow({ ...data.moneyOut, label: 'Money out' }, 'out'), values: cells(data.moneyOut.values, true, 'red.7'), bold: true },
+      { id: 'net', label: 'Net cash flow', values: cells(data.net), bold: true, total: true },
+      { id: 'closing', label: 'Closing cash', values: [...cells(data.closing, false), ''], children: held('closing'), bold: true, total: true },
     ];
   }, [data]);
   const lines = () => {
@@ -62,8 +62,8 @@ export function CashFlow() {
   return (
     <Stack>
       <Bar><Group><Months to={to} setTo={setTo} /></Group>{data && <Csv name={`cash-flow-to-${to}`} rows={lines} />}</Bar>
-      {data && <Card><Stack gap="xs"><TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['in', 'out']} />
-        <Text size="sm" c={ties ? 'teal.8' : 'red.7'}>{ties ? '✓ Opening + net cash flow = closing in every month.' : 'Opening + net cash flow does not equal closing. Check Setup › Data.'}</Text></Stack></Card>}
+      {data && <TreeTable first="PKR" columns={heads(data.months)} rows={rows} open={['in', 'out']}
+        head={<Text size="sm" fw={600} c={ties ? 'green.8' : 'red.7'}>{ties ? '✓ Opening + net cash flow = closing in every month.' : 'Opening + net cash flow does not equal closing. Check Setup › Data.'}</Text>} />}
       <Text size="xs" c="dimmed">All cash with people, JazzCash and bank together, by posting date. Handovers and transfers between them cancel out. Cash sent and not accepted yet is still counted with the sender.</Text>
     </Stack>
   );
