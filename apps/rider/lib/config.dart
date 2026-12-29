@@ -12,4 +12,17 @@ class CB {
   static const green = 0xFF1C7A3E;
   static const purple = 0xFF5B3FD1;
   static const amber = 0xFF7A3E06;
+  static const bg = 0xFFF3F7F8;
+  static const slate = 0xFF2F5560; // secondary text and field labels
+  static const line = 0xFFDCE7EA; // card border
+  static const divider = 0xFFEEF3F4;
+  static const fieldLine = 0xFFC6D7DB;
+  static const redInk = 0xFF8A1C1C;
+  static const redBg = 0xFFFDECEC;
+  static const redLine = 0xFFF3C4C4;
+  static const amberInk = 0xFF6B3A06;
+  static const amberBg = 0xFFFFF4E5;
+  static const amberLine = 0xFFF3D3A6;
+  static const headerPanel = 0xFF1C3E49; // panel on the dark header
+  static const headerMuted = 0xFFA9C3CA;
 }

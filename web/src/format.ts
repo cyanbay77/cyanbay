@@ -24,7 +24,7 @@ export const dayLabel = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateSt
 
 /** What an entry is called on screen. */
 const TX: Record<string, string> = {
-  sale: 'Delivery', counterSale: 'Branch sale', bottleSale: 'Bottles sold', noqrSale: 'No-QR sale', noqrAllocation: 'No-QR sale allocated', payment: 'Payment', empties: 'Empties back', rental: 'Bottles rented out', bottlesBack: 'Bottles returned',
+  sale: 'Delivery', counterSale: 'Branch sale', bottleSale: 'Bottles sold', noqrSale: 'No-QR sale', noqrAllocation: 'No-QR sale allocated', payment: 'Payment', empties: 'Empties back', rental: 'Bottles rented out', bottlesBack: 'Bottles returned', refund: 'Deposit given back',
   expense: 'Expense', handover: 'Cash handover', stockHandover: 'Stock handover', stockPurchase: 'Stock bought', stockAdjust: 'Stock count corrected', transfer: 'Transfer', balMove: 'Balance move', storeSale: 'Store order', shortage: 'Count difference', adjust: 'Ledger adjustment', journal: 'Journal entry',
 };
 export const txLabel = (type: string) => TX[type] ?? type;

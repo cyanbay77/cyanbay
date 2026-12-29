@@ -17,3 +17,6 @@ String timePk(String? iso) {
   final t = DateTime.parse(iso).toUtc().add(const Duration(hours: 5));
   return DateFormat('h:mm a').format(t);
 }
+
+/// Today in Pakistan, e.g. "Tue 29 Dec".
+String todayLabelPk() => DateFormat('EEE d MMM').format(DateTime.now().toUtc().add(const Duration(hours: 5)));

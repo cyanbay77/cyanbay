@@ -27,7 +27,7 @@ Future<void> signOut(BuildContext context, WidgetRef ref) async {
   if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const AuthScreen()), (_) => false);
 }
 
-/// "I paid by JazzCash or bank": tells Cyan Bay about a payment. Also opened by Top up on Home.
+/// "I paid by JazzCash or bank": tells Cyan Bay about a payment. Top up on Home opens it too, when shown.
 Future<void> reportPayment(BuildContext context) async {
   var method = 'jazz';
   final amount = TextEditingController(), refNo = TextEditingController();
@@ -56,9 +56,12 @@ Future<void> reportPayment(BuildContext context) async {
 }
 
 /// Profile (Figma "Profile"): my details, home delivery prices, my account, upcoming off-day requests,
-/// then help and settings (QR, payment notice, report a problem, change password).
+/// then settings (change password, sign out).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
+
+  /// My QR code, "I paid by JazzCash or bank" and Report a problem are hidden for now; true shows them again.
+  static const _showHelp = false;
   static const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   @override
@@ -81,11 +84,11 @@ class ProfileScreen extends ConsumerWidget {
               child: acc.when(
                 loading: () => ListView(padding: const EdgeInsets.all(16), children: [
                   const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-                  _Section('Help and settings', [signOutRow]),
+                  _Section('Settings', [signOutRow]),
                 ]),
                 error: (e, _) => ListView(padding: const EdgeInsets.all(16), children: [
                   Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: LoadError(e, busy: acc.isLoading, onRetry: () => refreshAll(ref))),
-                  _Section('Help and settings', [signOutRow]),
+                  _Section('Settings', [signOutRow]),
                 ]),
                 data: (a) {
                   final p = Map<String, dynamic>.from(a['prices'] ?? {});
@@ -123,10 +126,12 @@ class ProfileScreen extends ConsumerWidget {
                       ]),
                     ],
                     gap,
-                    _Section('Help and settings', [
-                      _Action('My QR code', onTap: () => showQr(ref)),
-                      _Action('I paid by JazzCash or bank', sub: 'Pay to Cyan Bay, then tell us here. Helpline $helpline', onTap: () => reportPayment(context)),
-                      _Action('Report a problem', onTap: () => _complain(context)),
+                    _Section('Settings', [
+                      if (_showHelp) ...[
+                        _Action('My QR code', onTap: () => showQr(ref)),
+                        _Action('I paid by JazzCash or bank', sub: 'Pay to Cyan Bay, then tell us here. Helpline $helpline', onTap: () => reportPayment(context)),
+                        _Action('Report a problem', onTap: () => _complain(context)),
+                      ],
                       _Action('Change password', sub: 'With your current password', onTap: () => _password(context)),
                       signOutRow,
                     ]),

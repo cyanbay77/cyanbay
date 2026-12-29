@@ -141,6 +141,7 @@ body:has(.signin) { background: #F3F7F8; }
 .litres { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #0E6E7C; }
 .litres input { width: 96px; height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid #9FCFD6; border-radius: 10px; font-size: 18px; font-weight: 700; color: #0E6E7C; text-align: right; }
 .total { display: flex; justify-content: space-between; padding: 10px 0; font-size: 15px; } .total strong { white-space: nowrap; }
+.card.items .choice { padding: 2px 0 10px; }
 .cash-in { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; }
 .cash-in input { width: 140px; height: 44px; box-sizing: border-box; padding: 0 10px; border: 1.5px solid #1C7A3E; border-radius: 10px; font-size: 17px; font-weight: 600; text-align: right; }
 .after { font-size: 13px; color: #2F5560; }
