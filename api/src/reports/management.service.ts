@@ -9,6 +9,7 @@ import { INTERNAL, LedgerService } from '../ledger/ledger.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { ADM, StockService } from '../stock/stock.service';
 import { addDays, isMonth, monthEnd, monthsBetween, range, ReportsService, ym } from './reports.service';
+import { RegisterEditService } from './register-edit.service';
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const OVERDUE_MS = 24 * 36e5;
@@ -22,7 +23,7 @@ interface FlowNode { label: string; values: number[]; total: number; children?: 
  */
 @Injectable()
 export class ManagementService {
-  constructor(private prisma: PrismaService, private reports: ReportsService, private ledger: LedgerService, private loyalty: LoyaltyService, private stock: StockService) {}
+  constructor(private prisma: PrismaService, private reports: ReportsService, private ledger: LedgerService, private loyalty: LoyaltyService, private stock: StockService, private edits: RegisterEditService) {}
 
   /** Cash and stock with each person and account. For a past day: at its end, with nothing shown in transit. */
   async holdings(a: Actor, all: boolean, upTo?: string) {
@@ -130,9 +131,10 @@ export class ManagementService {
     ]);
     const cust = new Map(customers.map((c) => [c.id, c])), staff = new Map(users.map((u) => [u.id, u.branchId])), branch = new Map(branches.map((b) => [b.id, b.name]));
     const shown = await noteCodes(this.prisma);
+    const blocked = await this.edits.blockedMap(txs);
     const isCash = (code: string) => code.startsWith('cash:') || code === 'jazz' || code === 'bank';
     const rows = txs.map((t) => {
-      const c = t.customerId ? cust.get(t.customerId) : null, d = t.data as any;
+      const c = t.customerId ? cust.get(t.customerId) : null, d = t.data as any, last = (d?.history ?? []).at(-1);
       const branchId = t.branchId ?? c?.area?.branchId ?? staff.get(t.createdById ?? '') ?? null;
       const side = (k: 'debit' | 'credit') => t.lines.filter((l) => l[k]).map((l) => ({ code: l.account.code, name: l.account.name, amount: l[k] }));
       return {
@@ -140,6 +142,7 @@ export class ManagementService {
         customer: c ? { id: c.id, name: c.name, number: c.number, idn: c.idn } : null, description: shown(t.note, t.type), by: t.createdBy, edited: !!d?.history?.length, amount: d?.bill || t.amount || sum(t.lines, (l) => l.debit),
         sales: sum(t.lines.filter((l) => l.account.code.startsWith('rev:')), (l) => l.credit - l.debit), pl: sum(t.lines.filter((l) => /^(rev|exp):/.test(l.account.code)), (l) => l.credit - l.debit),
         cash: sum(t.lines.filter((l) => isCash(l.account.code)), (l) => l.debit - l.credit), debits: side('debit'), credits: side('credit'),
+        updatedBy: last ? (last.editedBy ?? last.by ?? null) : null, updatedAt: last?.at ?? null, blocked: blocked.get(t.id) ?? null,
       };
     });
     return { from, to, rows };
