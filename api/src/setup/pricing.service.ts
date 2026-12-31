@@ -26,8 +26,11 @@ export class PricingService {
   /** The customer's own prices on a date (falls back to his area's price for products he has no own price for). */
   async customerPrices(customerId: string, date = todayPk(), db: Db = this.prisma) {
     const c = await db.customer.findUniqueOrThrow({ where: { id: customerId } });
-    const area = c.areaId ? await this.areaPrices(c.areaId, date, db) : {};
-    return { ...area, ...this.latest(await db.customerPrice.findMany({ where: { customerId } }), date) };
+    const [area, own] = await Promise.all([
+      c.areaId ? this.areaPrices(c.areaId, date, db) : Promise.resolve({} as Record<string, number>),
+      db.customerPrice.findMany({ where: { customerId } }),
+    ]);
+    return { ...area, ...this.latest(own, date) };
   }
 
   /** What a customer gets off the branch's counter prices on a date, per refill (0 when the owner set none). */
@@ -37,7 +40,7 @@ export class PricingService {
 
   /** Counter price of a refill: the branch's price less the customer's discount, never below 0. */
   async counterPrices(branchId: string, customerId: string | null, date = todayPk(), db: Db = this.prisma) {
-    const base = await this.branchPrices(branchId, date, db), off = customerId ? await this.customerDiscounts(customerId, date, db) : {};
+    const [base, off] = await Promise.all([this.branchPrices(branchId, date, db), customerId ? this.customerDiscounts(customerId, date, db) : Promise.resolve({} as Record<string, number>)]);
     return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, Math.max(0, v - (off[k] ?? 0))])) as Record<string, number>;
   }
 
