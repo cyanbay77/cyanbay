@@ -54,6 +54,12 @@ export class DeliveriesService {
     return { water, deposit, advance: cash - water - deposit };
   }
 
+  /** The most cash one customer may pay at once, at the branch or to a rider: what he owes plus the extra the owner allows him. */
+  static checkMost(c: { overpayLimit: number }, cash: number, due: number, deposit = 0) {
+    const most = Math.max(0, due) + Math.max(0, deposit) + c.overpayLimit;
+    if (cash > most) throw new BadRequestException(`At most ${pk(most)} can be taken: ${deposit > 0 ? 'the water bill and bottle deposit' : 'the bill'} plus ${pk(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer's advance.`);
+  }
+
   async record(actor: Actor, input: RecordVisitInput) {
     if (actor.kind !== 'staff' || !['RIDER', 'ADMIN', 'OWNER'].includes(actor.role!)) throw new ForbiddenException('Only riders record deliveries.');
     const items = (input.items || []).filter((i) => this.int(i.qty, 'Quantity') > 0);
@@ -83,7 +89,8 @@ export class DeliveriesService {
         booking = b;
       }
       const p = await this.plan(db, c.id, { items, empties, cash, prices, offDay: !!booking, cashAccount: 'cash:' + actor.id });
-      const { billed, filled19, bill, net, extra, split, lines, waterBefore } = p;
+      const { billed, filled19, bill, net, extra, split, lines, waterBefore, depositDue } = p;
+      if (cash) DeliveriesService.checkMost(c, cash, waterBefore + bill, depositDue); // this delivery and the bottles left with it count as owed
 
       const type = items.length ? 'sale' : cash && !empties ? 'payment' : 'empties';
       const note = this.note(billed, empties, cash);
@@ -130,7 +137,8 @@ export class DeliveriesService {
     // bottles: the deposit due includes the bottles left with this entry
     const net = filled19 - Math.min(d.empties, filled19), extra = Math.max(0, d.empties - filled19);
     const waterBefore = await this.balance(db, 'ar:' + customerId), depositBefore = await this.bottles.summary(customerId, db);
-    let split = DeliveriesService.split(d.cash, waterBefore + bill, depositBefore.due + (d.moves === false ? 0 : net * (d.prices.DEP ?? 0)));
+    const depositDue = depositBefore.due + (d.moves === false ? 0 : net * (d.prices.DEP ?? 0));
+    let split = DeliveriesService.split(d.cash, waterBefore + bill, depositDue);
     if (d.depositPart != null) {
       if (d.depositPart > d.cash) throw new BadRequestException('The deposit part cannot be more than the cash received.');
       const water = Math.min(d.cash - d.depositPart, Math.max(0, waterBefore + bill));
@@ -141,7 +149,7 @@ export class DeliveriesService {
       if (split.water + split.advance > 0) lines.push({ account: 'ar:' + customerId, credit: split.water + split.advance });
       if (split.deposit > 0) lines.push({ account: 'dep:' + customerId, credit: split.deposit });
     }
-    return { billed, filled19, bill, net, extra, split, lines, waterBefore };
+    return { billed, filled19, bill, net, extra, split, lines, waterBefore, depositDue };
   }
 
   // -------------------------------------------------------------- correcting a rider's entry (owner, admin)
@@ -351,7 +359,7 @@ export class DeliveriesService {
       const v = visits.filter((x) => x.customerId === c.id).pop();
       const dep = await this.bottles.summary(c.id);
       return {
-        customer: { id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, area: c.area?.name, pin: c.pinLat != null ? { lat: Number(c.pinLat), lng: Number(c.pinLng) } : null, creditLimit: c.creditLimit },
+        customer: { id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, area: c.area?.name, pin: c.pinLat != null ? { lat: Number(c.pinLat), lng: Number(c.pinLng) } : null, creditLimit: c.creditLimit, overpayLimit: c.overpayLimit, prices: await this.pricing.customerPrices(c.id, date) }, // the app needs both to work without signal
         kind: booking ? 'offday' : 'planned', offDay: booking ? { id: booking.id, ref: booking.ref, qty: booking.qty, amount: booking.amount } : null,
         status: delivered ? 'delivered' : v ? 'not-delivered' : 'pending', deliveredAt: delivered?.createdAt ?? null, notDeliveredReason: v?.reason ?? null,
         waterBalance: await this.balance(this.prisma, 'ar:' + c.id), bottles: dep.bottles, depositDue: dep.due,
@@ -371,7 +379,7 @@ export class DeliveriesService {
     if (!c || c.status === 'PENDING' || c.status === 'REJECTED') throw new NotFoundException('Customer not found.');
     const dep = await this.bottles.summary(c.id);
     const prices = await this.pricing.customerPrices(c.id);
-    return { id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, status: c.status, area: c.area?.name, creditLimit: c.creditLimit, prices, waterBalance: await this.balance(this.prisma, 'ar:' + c.id), bottles: dep.bottles, depositDue: dep.due };
+    return { id: c.id, number: c.number, name: c.name, phone: c.phone, address: c.address, status: c.status, area: c.area?.name, creditLimit: c.creditLimit, overpayLimit: c.overpayLimit, prices, waterBalance: await this.balance(this.prisma, 'ar:' + c.id), bottles: dep.bottles, depositDue: dep.due };
   }
 
   async summary(actor: Actor, date = todayPk()) {
