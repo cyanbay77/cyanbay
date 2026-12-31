@@ -12,9 +12,9 @@ Owner, admin and accountant on a computer; branch reps on a phone-sized layout.
 Approvals: new customers (owner sets area, prices, credit limit, bottles already with the customer), bottle returns (bottles and deposit amount, customer balances now and after), no-QR allocation, handovers, balance moves (admin requests, owner approves), deactivations.
 Every reject / deactivate / cancel asks for confirmation; changes apply only on Save. All dates and times are Pakistan time.
 
-Branch reps share their location while signed in (shown on the Map page). Browsers give it only on an https address; on plain http the app shows "Location not available" and still works. If the rep blocks it, the API refuses his entries until he allows it.
+Branch reps share their location while signed in. Browsers give it only on an https address; on plain http the app shows "Location not available" and still works. If the rep blocks it, the API refuses his entries until he allows it.
 
-Riders share live location from the rider app while signed in. The Map page shows each rider, updates every 15 seconds, and draws the road to the next pending stop.
+Riders share live location from the rider app while signed in. The Map page shows delivery pins and rider pins, and updates every 15 seconds.
 
 Branch app: `src/branch/`, with its own styles (`branch.css`) in the look of the customer app. Branch reps sign in at `/branch`. Scanning a customer's QR
 needs a secure (https) address and a browser with a built-in QR reader (Chrome on Android); searching works everywhere.
@@ -29,9 +29,8 @@ npm run build        # production files in dist/; set VITE_API_URL to the API ad
 ```
 
 Settings (in `web/.env` or at build time): `VITE_API_URL` (API address in production), `VITE_GOOGLE_MAPS_KEY`
-(Google Maps JavaScript API key for the Map page; restrict it to your web address in Google Cloud). Enable Maps JavaScript API
-and Routes API so rider routes can follow the roads. Without the key the Map page shows the list of stops
-with "Google Maps" links.
+(Google Maps JavaScript API key for the Map page; restrict it to your web address in Google Cloud). Enable Maps JavaScript API.
+Without the key the Map page shows the list of stops with "Google Maps" links.
 
 Demo data: in `api/`, on an empty seeded database with the API running, `npm run db:demo` creates staff (password `demo1234`), customers and sample entries.
 

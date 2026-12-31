@@ -496,7 +496,7 @@ void main() {
     expect(find.text('Wallet balance'), findsNothing);
     state.read(statementKindProvider.notifier).state = 'points';
     await tester.pumpAndSettle();
-    for (final t in ['Loyalty points free to use', '140', '30 points expire on 15 Jan 2027 — use them in the Store before then.']) { expect(inHeader(t), findsOneWidget); }
+    for (final t in ['Loyalty points free to use', '140', '30 points expire on 15 Jan 2027 — use them in the Shop before then.']) { expect(inHeader(t), findsOneWidget); }
     expect(find.text('Loyalty points history'), findsOneWidget);
   });
 

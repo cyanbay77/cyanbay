@@ -45,8 +45,8 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
       icon: 'points',
       label: 'Loyalty points free to use',
       value: '${p['available']}',
-      text: 'Loyalty points expire 12 months after you earn them and can be used only in the Store.',
-      warning: (p['expiringSoon'] ?? 0) > 0 ? '${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Store before then.' : null,
+      text: 'Loyalty points expire 12 months after you earn them and can be used only in the Shop.',
+      warning: (p['expiringSoon'] ?? 0) > 0 ? '${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Shop before then.' : null,
     );
   }
 
@@ -439,7 +439,7 @@ class _AllLine {
           'sale' => note.isNotEmpty ? 'Delivery · ${note.split(' · ').first}' : 'Delivery',
           'noqrAllocation' => 'Delivery',
           'counterSale' => note.isNotEmpty ? 'Branch refill · $note' : 'Branch refill',
-          'storeSale' => note.isNotEmpty ? note : 'Shop order',
+          'storeSale' => note.isNotEmpty ? note.replaceFirst('Store purchase', 'Shop purchase') : 'Shop order',
           _ => note.isNotEmpty ? note : 'Adjustment',
         };
         if (bottles != null && bottles != 0) notes.add(_bottlesText(bottles));
@@ -449,6 +449,7 @@ class _AllLine {
         'sale' || 'noqrAllocation' => 'Paid on delivery${how.isNotEmpty ? ' · $how' : ''}',
         'counterSale' => 'Paid at the branch${how.isNotEmpty ? ' · $how' : ''}',
         'payment' => 'Payment${how.isNotEmpty ? ' · $how' : ''}',
+        'refund' => 'Cash given${how.isNotEmpty ? ' · $how' : ''}',
         _ => water == null ? ((deposit ?? 0) <= 0 ? 'Paid to deposit' : 'Deposit refunded') : (note.isNotEmpty ? note : 'Payment'),
       };
     }
@@ -880,7 +881,7 @@ class _Points extends ConsumerWidget {
   final String? from;
   final _Periods periods;
   const _Points({required this.from, required this.periods});
-  static const _names = {'earn': 'Earned', 'hold': 'Held for a store order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the store', 'expire': 'Expired', 'adjust': 'Adjustment'};
+  static const _names = {'earn': 'Earned', 'hold': 'Held for a shop order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the shop', 'expire': 'Expired', 'adjust': 'Adjustment'};
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(pointsProvider).when(

@@ -8,8 +8,8 @@ const TILES: [string, string, string, IconName][] = [
   ['/refill', 'Water refill', '19L, 13L or open water', 'drop'],
   ['/sell', 'Sell bottles', 'Bottles and caps', 'cart'],
   ['/payment', 'Collect cash', 'From a customer', 'wallet'],
-  ['/rent', 'Rent out', '19L bottles, with deposit', 'bottle'],
-  ['/return', 'Receive back', 'Rented bottles', 'back2'],
+  ['/rent', 'Rent out bottle', '19L bottles, with deposit', 'bottle'],
+  ['/return', 'Receive bottle back', 'Rented bottles', 'back2'],
   ['/expense', 'Expense', 'Paid from your cash', 'out'],
 ];
 

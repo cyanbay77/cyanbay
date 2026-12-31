@@ -11,7 +11,7 @@ import { LedgerService } from '../ledger/ledger.service';
 import { ADM, StockItem, StockService } from '../stock/stock.service';
 
 export interface HandoverInput { kind?: 'CASH' | 'STOCK'; toUserId?: string; toAccount?: 'jazz' | 'bank'; tid?: string; amount?: number; toHolder?: string; items?: StockItem[]; note?: string; clientId?: string }
-const ACCOUNT = { jazz: 'JazzCash account', bank: 'Bank account' } as Record<string, string>;
+const ACCOUNT = { jazz: 'JazzCash account · 0332 2683353', bank: 'Bank account' } as Record<string, string>;
 const OVERDUE_HOURS = 24;
 
 /**

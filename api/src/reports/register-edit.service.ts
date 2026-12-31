@@ -402,10 +402,13 @@ export class RegisterEditService {
 
   private async refund(db: Db, t: Tx, input: EditInput) {
     const amount = this.int(input.amount ?? t.amount, 'The cash given', 1), cId = t.customerId!;
-    const refundable = Math.max(0, -(await this.bottles.summary(cId, db)).due);
-    if (amount > refundable) throw new BadRequestException(refundable ? `Only ${money(refundable)} of this customer's deposit can be given back.` : 'This customer has no approved deposit to give back.');
-    const cashAcc = this.cashAccount(t)!;
-    return { amount, method: 'cash', note: t.note ?? 'Cash given at the branch', data: t.data as object, lines: [{ account: 'dep:' + cId, debit: amount }, { account: cashAcc, credit: amount }] };
+    const water = await this.ledger.balance('ar:' + cId, undefined, db), due = (await this.bottles.summary(cId, db)).due;
+    const refundable = Math.max(0, -due), advance = Math.max(0, -water), available = refundable + advance;
+    if (amount > available) throw new BadRequestException(available ? `Only ${money(available)} can be given. This customer's wallet cannot go below PKR 0.` : 'This customer has no wallet balance to give back.');
+    const deposit = Math.min(amount, refundable), fromAdvance = amount - deposit, cashAcc = this.cashAccount(t)!;
+    const waterAfter = water + fromAdvance, depositAfter = due + deposit;
+    return { amount, method: 'cash', note: t.note ?? 'Cash given at the branch', data: { split: { deposit, advance: fromAdvance }, walletAfter: Math.max(0, -waterAfter) + Math.max(0, -depositAfter) },
+      lines: [...(deposit ? [{ account: 'dep:' + cId, debit: deposit }] : []), ...(fromAdvance ? [{ account: 'ar:' + cId, debit: fromAdvance }] : []), { account: cashAcc, credit: amount }] };
   }
 
   private async bottlesBack(db: Db, t: Tx, date: string, input: EditInput) {

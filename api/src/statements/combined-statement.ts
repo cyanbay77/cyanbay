@@ -107,6 +107,7 @@ export function buildCombined(ledger: LedgerPiece[], moves: MovePiece[], opening
     if (l.tx.type === 'balMove') g.move = true;
     const owed = l.debit - l.credit; // on both accounts, debit = customer owes more (dep: is what Cyan Bay holds)
     if (l.account === 'deposit') g.cashDeposit = add(g.cashDeposit, owed);
+    else if (l.tx.type === 'refund') g.cashWater = add(g.cashWater, owed); // cash given from a water advance: owed goes up
     else if (owed > 0) g.chargeWater = add(g.chargeWater, owed);
     else if (owed < 0) g.cashWater = add(g.cashWater, owed);
   }

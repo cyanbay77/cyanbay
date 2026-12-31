@@ -246,6 +246,16 @@ export class BranchService {
     });
   }
 
+  /** Wallet credit the branch may pay out: refundable deposit first, then any water advance. Never more than that, so the wallet stays at 0 or above. */
+  private walletCredit(water: number, depositDue: number) {
+    const refundable = Math.max(0, -depositDue), advance = Math.max(0, -water);
+    return { refundable, advance, available: refundable + advance };
+  }
+
+  private giveLines(actor: Actor, c: { id: string }, deposit: number, advance: number): LineInput[] {
+    return [...(deposit ? [{ account: 'dep:' + c.id, debit: deposit }] : []), ...(advance ? [{ account: 'ar:' + c.id, debit: advance }] : []), { account: 'cash:' + actor.id, credit: deposit + advance }];
+  }
+
   /** Pays cash out of the rep's hand against the customer's deposit: never more than is refundable, i.e. released by approved returns. */
   private async payRefund(db: Db, actor: Actor, c: Customer, amount: number, clientId?: string) {
     if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Enter the cash given in whole rupees.');
@@ -254,21 +264,44 @@ export class BranchService {
     if (amount > refundable) throw new BadRequestException(refundable ? `Only ${money(refundable)} of ${c.name}'s deposit can be given back.` : `${c.name} has no approved deposit to give back. Cash can be given once the owner or admin approves the bottle return.`);
     const { inHand } = await this.cashOf(actor, db);
     if (amount > inHand) throw new BadRequestException(`You hold only ${money(Math.max(0, inHand))}. You can't give more than the cash with you.`);
-    const { tx } = await this.posting.postWith(db, actor, { type: 'refund', postingDate: todayPk(), branchId: this.branchOf(actor), customerId: c.id, amount, method: 'cash', clientId, note: 'Cash given at the branch', lines: [{ account: 'dep:' + c.id, debit: amount }, { account: 'cash:' + actor.id, credit: amount }] });
+    const { tx } = await this.posting.postWith(db, actor, { type: 'refund', postingDate: todayPk(), branchId: this.branchOf(actor), customerId: c.id, amount, method: 'cash', clientId, note: 'Cash given at the branch', data: { split: { deposit: amount, advance: 0 } }, lines: this.giveLines(actor, c, amount, 0) });
     await this.notify.notify(c.id, 'payment', `Bottle deposit returned: ${money(amount)} cash at the branch`, db);
     await this.audit.log(actor, 'Deposit refunded in cash', `${c.number} · ${c.name} · PKR ${amount}`, null, {}, db);
     return tx;
   }
 
-  /** Cash give: the refundable deposit paid back to the customer. */
+  /** Cash give: pay the customer's wallet (approved deposit, then water advance). The wallet cannot go below 0. */
+  private async payWallet(db: Db, actor: Actor, c: Customer, amount: number, clientId?: string) {
+    if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Enter the cash given in whole rupees.');
+    await lockFor(db, 'cash:' + actor.id);
+    const water = await this.balance(db, 'ar:' + c.id), due = (await this.bottles.summary(c.id, db)).due;
+    const { refundable, available } = this.walletCredit(water, due);
+    if (amount > available) {
+      if (available) throw new BadRequestException(`Only ${money(available)} can be given. ${c.name}'s wallet cannot go below PKR 0.`);
+      const waiting = -((await db.bottleMove.aggregate({ where: { customerId: c.id, status: 'PENDING', kind: 'return' }, _sum: { qty: true } }))._sum.qty ?? 0);
+      throw new BadRequestException(waiting ? `${c.name} has no wallet balance to give back. Cash can be given once the owner or admin approves the bottle return.` : `${c.name} has no wallet balance to give back.`);
+    }
+    const { inHand } = await this.cashOf(actor, db);
+    if (amount > inHand) throw new BadRequestException(`You hold only ${money(Math.max(0, inHand))}. You can't give more than the cash with you.`);
+    const deposit = Math.min(amount, refundable), fromAdvance = amount - deposit;
+    const waterAfter = water + fromAdvance, depositAfter = due + deposit;
+    const { tx } = await this.posting.postWith(db, actor, { type: 'refund', postingDate: todayPk(), branchId: this.branchOf(actor), customerId: c.id, amount, method: 'cash', clientId, note: 'Cash given at the branch', data: { split: { deposit, advance: fromAdvance }, walletAfter: Math.max(0, -waterAfter) + Math.max(0, -depositAfter) }, lines: this.giveLines(actor, c, deposit, fromAdvance) });
+    const parts = [deposit ? `deposit ${money(deposit)}` : '', fromAdvance ? `advance ${money(fromAdvance)}` : ''].filter(Boolean).join(', ');
+    await this.notify.notify(c.id, 'payment', `Cash given: ${money(amount)} at the branch${parts ? ` (${parts})` : ''}`, db);
+    await this.audit.log(actor, 'Cash given from wallet', `${c.number} · ${c.name} · PKR ${amount}`, null, {}, db);
+    return { tx, split: { deposit, advance: fromAdvance }, walletAfter: Math.max(0, -waterAfter) + Math.max(0, -depositAfter) };
+  }
+
+  /** Cash give: the customer's wallet paid back in cash, never more than the wallet holds. */
   async refund(actor: Actor, d: { customerId: string; amount: number; clientId?: string }) {
     this.branchOf(actor);
     await this.needLocation(actor);
     return this.prisma.$transaction(async (db) => {
       await lockFor(db, 'customer:' + d.customerId);
       const dup = d.clientId ? await db.transaction.findUnique({ where: { clientId: d.clientId } }) : null;
-      if (dup) return { ref: dup.ref, duplicate: true };
-      return { ref: (await this.payRefund(db, actor, await this.customer(db, d.customerId), d.amount, d.clientId)).ref, duplicate: false };
+      if (dup) return { ref: dup.ref, duplicate: true, split: (dup.data as any)?.split ?? null, walletAfter: (dup.data as any)?.walletAfter ?? null };
+      const paid = await this.payWallet(db, actor, await this.customer(db, d.customerId), d.amount, d.clientId);
+      return { ref: paid.tx.ref, duplicate: false, split: paid.split, walletAfter: paid.walletAfter };
     });
   }
 
@@ -390,7 +423,7 @@ export class BranchService {
       const move = lines.filter((l) => l.transactionId === t.id).reduce((s, l) => s + l.debit - l.credit, 0), d = t.data as any, date = fromDbDate(t.postingDate)!;
       run += move;
       const c = people.find((p) => p.id === t.customerId), h = settled.find((x) => x.transactionId === t.id);
-      const other = c ? c.name : h ? (h.fromUserId === actor.id ? (h.toAccount === 'jazz' ? 'JazzCash account' : h.toAccount === 'bank' ? 'Bank account' : users.find((u) => u.id === h.toUserId)?.name ?? '') : users.find((u) => u.id === h.fromUserId)?.name ?? '') : t.type === 'counterSale' || t.type === 'bottleSale' ? 'Walk-in customer' : '';
+      const other = c ? c.name : h ? (h.fromUserId === actor.id ? (h.toAccount === 'jazz' ? 'JazzCash account · 0332 2683353' : h.toAccount === 'bank' ? 'Bank account' : users.find((u) => u.id === h.toUserId)?.name ?? '') : users.find((u) => u.id === h.fromUserId)?.name ?? '') : t.type === 'counterSale' || t.type === 'bottleSale' ? 'Walk-in customer' : '';
       const locked = closes.some((x) => x.role === t.lockRole && fromDbDate(x.date) === date);
       return {
         id: t.id, ref: t.ref, type: t.type, note: t.note, other, date, createdAt: t.createdAt, amount: t.type === 'counterSale' || t.type === 'bottleSale' ? d.bill ?? t.amount : t.amount, paid: d.cash ?? null, move, balance: run, locked, edited: !!d.history?.length,

@@ -101,6 +101,11 @@ describe('combined statement: other transactions', () => {
     expect(pick(buildCombined([deposit(t, 500, 0)], [], zero))).toEqual([['cash', null, 500, 500]]);
   });
 
+  it('cash given from a water advance: a cash row where the water owed goes up', () => {
+    const t = tx('14', 'refund', '12:00', { method: 'cash' });
+    expect(pick(buildCombined([water(t, 300, 0)], [], { water: -500, deposit: 0, total: -500 }))).toEqual([['cash', 300, null, 300]]);
+  });
+
   it('bottles at account opening (no transaction): a charge row of their own', () => {
     const rows = buildCombined([], [move(null, 'opening', 1, 500, '09:00')], zero);
     expect(pick(rows)).toEqual([['charge', null, 500, 500]]);
