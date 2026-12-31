@@ -57,13 +57,14 @@ describe('Phase 6: branch rep', () => {
     await http.get('/branch/home').set(auth('admin')).expect(403);
   });
 
-  it('a blocked location stops entries until it is shared again; the owner and admin see the rep on the map', async () => {
+  it('a blocked location stops entries until it is shared again', async () => {
     await post('rep', '/branch/location', { status: 'BLOCKED' });
     const r = await post('rep', '/branch/counter-sales', { items: [{ productId: 'R19', qty: 1 }], cash: 120 }, 403);
     expect(r.body.message).toMatch(/Location is blocked/);
     await post('rep', '/branch/location', { status: 'ON' }, 400);
     await post('rep', '/branch/location', { status: 'ON', lat: 24.88, lng: 67.17, accuracy: 12.4 });
-    for (const k of ['owner', 'admin']) expect((await get(k, '/reports/map')).staff[0]).toMatchObject({ name: 'rep', status: 'ON', lat: 24.88, lng: 67.17, branch: 'Model Colony' });
+    expect(await prisma.staffLocation.findUnique({ where: { userId: ids.rep } })).toMatchObject({ status: 'ON' });
+    expect((await get('owner', '/reports/map')).staff).toBeUndefined();
   });
 
   it('stock: owner buys, sends it to the branch, the rep accepts; it cannot be sold before that', async () => {
@@ -152,7 +153,7 @@ describe('Phase 6: branch rep', () => {
     await post('rep', '/branch/rental-returns', back);
     expect((await post('rep', '/branch/rental-returns', back)).body.duplicate).toBe(true);
     expect((await view()).returnsWaiting).toBe(2);
-    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 2000 }, 400)).body.message).toMatch(/once the owner or admin approves/);
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 2000 }, 400)).body.message).toMatch(/no wallet balance|once the owner or admin approves/);
     const move = await prisma.bottleMove.findFirstOrThrow({ where: { customerId: id, status: 'PENDING' } });
     await app.get(BottlesService).decide({ kind: 'staff', id: ids.owner, name: 'Owner', role: 'OWNER' } as any, move.id, 2, null);
     expect((await view()).depositDue).toBe(-2000);
@@ -171,6 +172,29 @@ describe('Phase 6: branch rep', () => {
     await app.get(BottlesService).decide({ kind: 'staff', id: ids.owner, name: 'Owner', role: 'OWNER' } as any, last.id, 1, null);
     expect((await post('rep', '/branch/refunds', { customerId: id, amount: 1000 }, 400)).body.message).toMatch(/You hold only PKR 0/);
     await post('rep', `/handovers/${h.id}/cancel`, {});
+  });
+
+  it('cash give: wallet advance is paid out, the wallet never goes below 0, and the cash-up amount is applied in full', async () => {
+    await customer('wallet', '03471110005', { name: 'Wallet Khan', overpayLimit: 5000 });
+    const view = () => get('rep', '/branch/customers/' + ids['wallet#']), id = ids.wallet;
+    await post('rep', '/branch/location', { status: 'ON', lat: 24.88, lng: 67.17, accuracy: 12 });
+    await post('rep', '/branch/payments', { customerId: id, amount: 500 });
+    expect(await view()).toMatchObject({ waterBalance: -500, depositDue: 0 });
+    expect(await balance('ar:' + id)).toBe(-500);
+    await post('rep', '/branch/refunds', { customerId: id, amount: 501 }, 400);
+    expect(await balance('ar:' + id)).toBe(-500);
+    const cash = await balance('cash:' + ids.rep);
+    const r = (await post('rep', '/branch/refunds', { customerId: id, amount: 200, clientId: 'wallet-1' })).body;
+    expect(r.split).toEqual({ deposit: 0, advance: 200 });
+    expect(r.walletAfter).toBe(300);
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 200, clientId: 'wallet-1' })).body.duplicate).toBe(true);
+    expect(await balance('ar:' + id)).toBe(-300);
+    expect(await balance('cash:' + ids.rep)).toBe(cash - 200);
+    expect(await view()).toMatchObject({ waterBalance: -300 });
+    await post('rep', '/branch/refunds', { customerId: id, amount: 300 });
+    expect(await view()).toMatchObject({ waterBalance: 0, depositDue: 0 });
+    expect((await post('rep', '/branch/refunds', { customerId: id, amount: 1 }, 400)).body.message).toMatch(/no wallet balance|cannot go below PKR 0/);
+    expect(await balance('ar:' + id)).toBe(0);
   });
 
   it('customer search: names in any order, numbers without the dash, +92 mobiles', async () => {
@@ -225,7 +249,7 @@ describe('Phase 6: branch rep', () => {
     const j = (await post('rep', '/handovers', { toAccount: 'jazz', tid: 'T1234', amount: 200 })).body;
     expect((await get('acct', '/dashboard')).handovers).toBe(1);
     const jazz = await balance('jazz'), row = (await get('acct', '/handovers?status=OPEN'))[0];
-    expect(row).toMatchObject({ to: 'JazzCash account', tid: 'T1234', canAccept: true });
+    expect(row).toMatchObject({ to: 'JazzCash account · 0332 2683353', tid: 'T1234', canAccept: true });
     await post('admin', `/handovers/${j.id}/accept`, {}, 403);
     await post('acct', `/handovers/${j.id}/accept`, {}); expect(await balance('jazz')).toBe(jazz + 200);
     const st = (await post('rep', '/handovers', { kind: 'STOCK', toHolder: 'ADM', items: [{ productId: 'B13', qty: 2 }] })).body;

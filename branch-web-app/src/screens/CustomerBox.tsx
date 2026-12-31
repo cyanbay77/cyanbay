@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { Customer, getCustomer } from '../data';
-import { fmt, money } from '../format';
+import { fmt } from '../format';
 import { LoadErr, useUi } from '../ui';
 
 const Scanner = lazy(() => import('./Scanner'));
@@ -44,7 +44,7 @@ export default function CustomerBox({ required, who, customer: c, error, onPick,
           <div className="col2">
             <span className="t14b">{c.name}</span>
             <span className="s12">{[c.number, c.idn, `${c.bottles} × 19L on rent`].filter(Boolean).join(' · ')}</span>
-            <span className="t12">Balance <strong style={{ color: c.waterBalance > c.creditLimit ? '#B42318' : '#0F2A33' }}>PKR {money(c.waterBalance)}</strong> · limit PKR {fmt(c.creditLimit)}</span>
+            <span className="t12">{c.waterBalance < 0 ? 'Advance' : 'Balance'} <strong style={{ color: c.waterBalance > c.creditLimit ? '#B42318' : '#0F2A33' }}>PKR {fmt(Math.max(0, Math.abs(c.waterBalance)))}</strong> · limit PKR {fmt(c.creditLimit)}</span>
           </div>
           <button onClick={() => { setQ(''); onPick(null); }}>Clear</button>
         </div>

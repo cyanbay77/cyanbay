@@ -44,7 +44,7 @@ export class BranchController {
   @Post('payments') payment(@CurrentActor() a: Actor, @Body() d: PaymentDto) { return this.branch.payment(a, d); }
   @Post('rentals') rent(@CurrentActor() a: Actor, @Body() d: RentDto) { return this.branch.rentOut(a, d); }
   @Post('rental-returns') ret(@CurrentActor() a: Actor, @Body() d: ReturnDto) { return this.branch.rentalReturn(a, d); }
-  /** Cash given back to the customer from his refundable deposit (approved returns only). */
+  /** Cash given back from the customer's wallet: approved deposit, then water advance. The wallet cannot go below 0. */
   @Post('refunds') refund(@CurrentActor() a: Actor, @Body() d: PaymentDto) { return this.branch.refund(a, d); }
   @Post('expenses') expense(@CurrentActor() a: Actor, @Body() d: ExpenseDto) { return this.branch.expense(a, d); }
 

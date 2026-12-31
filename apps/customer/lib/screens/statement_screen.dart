@@ -336,7 +336,7 @@ class _AllLine {
           'sale' => note.isNotEmpty ? 'Delivery · ${note.split(' · ').first}' : 'Delivery',
           'noqrAllocation' => 'Delivery',
           'counterSale' => note.isNotEmpty ? 'Branch refill · $note' : 'Branch refill',
-          'storeSale' => note.isNotEmpty ? note : 'Shop order',
+          'storeSale' => note.isNotEmpty ? note.replaceFirst('Store purchase', 'Shop purchase') : 'Shop order',
           _ => note.isNotEmpty ? note : 'Adjustment',
         };
         if (bottles != null && bottles != 0) notes.add(_bottlesText(bottles));
@@ -346,6 +346,7 @@ class _AllLine {
         'sale' || 'noqrAllocation' => 'Paid on delivery${how.isNotEmpty ? ' · $how' : ''}',
         'counterSale' => 'Paid at the branch${how.isNotEmpty ? ' · $how' : ''}',
         'payment' => 'Payment${how.isNotEmpty ? ' · $how' : ''}',
+        'refund' => 'Cash given${how.isNotEmpty ? ' · $how' : ''}',
         _ => water == null ? ((deposit ?? 0) <= 0 ? 'Paid to deposit' : 'Deposit refunded') : (note.isNotEmpty ? note : 'Payment'),
       };
     }
@@ -808,7 +809,7 @@ class _Points extends ConsumerWidget {
   final String? from;
   final _Periods periods;
   const _Points({required this.from, required this.periods});
-  static const _names = {'earn': 'Earned', 'hold': 'Held for a store order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the store', 'expire': 'Expired', 'adjust': 'Adjustment'};
+  static const _names = {'earn': 'Earned', 'hold': 'Held for a shop order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the shop', 'expire': 'Expired', 'adjust': 'Adjustment'};
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(pointsProvider).when(
@@ -824,7 +825,7 @@ class _Points extends ConsumerWidget {
               label: 'Points free to use',
               value: '$available',
               color: const Color(CB.teal),
-              text: 'Points expire 12 months after you earn them and can be used only in the Store.',
+              text: 'Points expire 12 months after you earn them and can be used only in the Shop.',
               extra: [
                 if ((p['expiringSoon'] ?? 0) > 0) ...[
                   const SizedBox(height: 10),
@@ -832,7 +833,7 @@ class _Points extends ConsumerWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(10)),
-                    child: Text('${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Store before then.',
+                    child: Text('${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Shop before then.',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF7A3E06))),
                   ),
                 ],
