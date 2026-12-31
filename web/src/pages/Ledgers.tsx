@@ -29,14 +29,15 @@ export default function Ledgers() {
   );
 }
 
-type Range = Parameters<typeof FromTo>[0];
+export type Range = Parameters<typeof FromTo>[0];
 const useAccounts = () => useQuery({ queryKey: ['accounts'], queryFn: () => api<any[]>('/ledger/accounts') });
 const grouped = (list: any[]) => ORDER.map((g) => ({ group: g, items: list.filter((a) => a.group === g).map((a) => ({ value: a.code, label: a.name + (a.branch ? ' · ' + a.branch : '') })) })).filter((g) => g.items.length);
 
-function CashLedger({ code, setCode, range }: { code: string | null; setCode: (c: string) => void; range: Range }) {
+/** With `statement` the account is fixed and the bank or JazzCash reference has its own column. */
+export function CashLedger({ code, setCode, range, statement }: { code: string | null; setCode?: (c: string) => void; range: Range; statement?: boolean }) {
   const { me } = useAuth();
   const accounts = useAccounts(), list = accounts.data ?? [];
-  const mine = list.find((a) => a.code === 'cash:' + me!.id) ?? list[0], sel = list.find((a) => a.code === code)?.code ?? mine?.code ?? null;
+  const mine = list.find((a) => a.code === 'cash:' + me!.id) ?? list[0], sel = statement ? code : list.find((a) => a.code === code)?.code ?? mine?.code ?? null;
   const { from, to } = range;
   const { data, error } = useQuery({ queryKey: ['ledger', sel, from, to], queryFn: () => api(`/ledger/accounts/${encodeURIComponent(sel!)}`, { query: { from, to } }), enabled: !!sel && from <= to });
   const L = useMemo(() => {
@@ -48,8 +49,8 @@ function CashLedger({ code, setCode, range }: { code: string | null; setCode: (c
   const link = ['income', 'cost'].includes(kindOf(data?.account.type));
   return <>
     <Group className="cb-bar" align="flex-end" justify="space-between" wrap="wrap">
-      <Group align="flex-end"><Select label="Whose ledger" w={330} maw="100%" searchable allowDeselect={false} value={sel} onChange={(v) => v && setCode(v)} data={grouped(list)} /><FromTo {...range} /></Group>
-      {L && <Csv name={`ledger-${L.name}-${from}-to-${to}`} rows={() => L.rows.map((r: any) => ({ Date: r.postingDate, Time: timeLabel(r.createdAt), ID: r.ref, Description: [txLabel(r.type), r.note].filter(Boolean).join(' · '), 'Recorded by': r.by, Counterparty: r.counterparty, Type: r.internal ? 'Internal' : 'External', In: r.in, Out: r.out, Balance: r.balance }))} />}
+      <Group align="flex-end">{!statement && <Select label="Whose ledger" w={330} maw="100%" searchable allowDeselect={false} value={sel} onChange={(v) => v && setCode?.(v)} data={grouped(list)} />}<FromTo {...range} /></Group>
+      {L && <Csv name={`${statement ? 'statement' : 'ledger'}-${L.name}-${from}-to-${to}`} rows={() => L.rows.map((r: any) => ({ Date: r.postingDate, Time: timeLabel(r.createdAt), ID: r.ref, ...(statement ? { Reference: r.reference ?? '' } : {}), Description: [txLabel(r.type), r.note].filter(Boolean).join(' · '), 'Recorded by': r.by, Counterparty: r.counterparty, Type: r.internal ? 'Internal' : 'External', In: r.in, Out: r.out, Balance: r.balance }))} />}
     </Group>
     {error && <Empty>{(error as Error).message}</Empty>}
     {L && <>
@@ -58,22 +59,24 @@ function CashLedger({ code, setCode, range }: { code: string | null; setCode: (c
         <Stat look="small" label="Movement" value={'PKR ' + signed(L.in - L.out)} color={L.in < L.out ? 'red' : undefined} /><Stat look="tint" label="Closing balance" value={'PKR ' + signed(L.closing)} sub={L.transit ? `${pkr(L.transit)} of it is sent, in transit` : dateLabel(to)} />
       </SimpleGrid>
       <Card flush><ScrollArea><Table miw={900}>
-        <Table.Thead><Table.Tr><Th>Date</Th><Th>ID</Th><Th>Description</Th><Th>Counterparty</Th><Th>Type</Th><Th right>In</Th><Th right>Out</Th><Th right>Balance</Th></Table.Tr></Table.Thead>
+        <Table.Thead><Table.Tr><Th>Date</Th><Th>ID</Th>{statement && <Th>Reference</Th>}<Th>Description</Th><Th>Counterparty</Th><Th>Type</Th><Th right>In</Th><Th right>Out</Th><Th right>Balance</Th></Table.Tr></Table.Thead>
         <Table.Tbody>
-          <Table.Tr className="cb-total"><Table.Td>{dateLabel(to)}</Table.Td><Table.Td colSpan={4}>Closing balance</Table.Td><R b>{num(L.in)}</R><R b>{num(L.out)}</R><R b>{signed(L.closing)}</R></Table.Tr>
+          <Table.Tr className="cb-total"><Table.Td>{dateLabel(to)}</Table.Td><Table.Td colSpan={statement ? 5 : 4}>Closing balance</Table.Td><R b>{num(L.in)}</R><R b>{num(L.out)}</R><R b>{signed(L.closing)}</R></Table.Tr>
           {L.rows.map((r: any, i: number) => <Table.Tr key={r.id + i}>
             <Table.Td style={{ whiteSpace: 'nowrap' }}>{dateLabel(r.postingDate)}<Text size="xs" c="dimmed">{timeLabel(r.createdAt)}</Text></Table.Td><Table.Td style={{ whiteSpace: 'nowrap' }}>{r.ref}</Table.Td>
-            <Table.Td>{txLabel(r.type)}{r.note ? ' · ' + r.note : ''}<Text size="xs" c="dimmed">{r.by}</Text></Table.Td>
+            {statement && <Table.Td style={{ whiteSpace: 'nowrap' }}>{r.reference || '–'}</Table.Td>}
+            <Table.Td>{txLabel(r.type)}{noteOf(r, statement) ? ' · ' + noteOf(r, statement) : ''}<Text size="xs" c="dimmed">{r.by}</Text></Table.Td>
             <Table.Td>{r.customerId && me!.role !== 'ACCOUNTANT' ? <Anchor component={Link} to={'/customers/' + r.customerId} size="sm">{r.counterparty}</Anchor> : r.counterparty || '–'}</Table.Td>
             <Table.Td><StatusBadge color={r.internal ? 'teal' : 'orange'}>{r.internal ? 'Internal' : 'External'}</StatusBadge></Table.Td>
             <R c={link ? undefined : 'green'}>{r.in ? num(r.in) : ''}</R><R c={link ? undefined : 'red.7'}>{r.out ? num(r.out) : ''}</R><R c={r.balance < 0 ? 'red.7' : undefined}>{signed(r.balance)}</R>
           </Table.Tr>)}
-          <Table.Tr c="dimmed" className="cb-opening"><Table.Td>{dateLabel(from)}</Table.Td><Table.Td colSpan={6}>Opening balance</Table.Td><R>{signed(L.opening)}</R></Table.Tr>
+          <Table.Tr c="dimmed" className="cb-opening"><Table.Td>{dateLabel(from)}</Table.Td><Table.Td colSpan={statement ? 7 : 6}>Opening balance</Table.Td><R>{signed(L.opening)}</R></Table.Tr>
         </Table.Tbody>
       </Table></ScrollArea>{!L.rows.length && <Empty>No entries in this period.</Empty>}</Card>
     </>}
   </>;
 }
+const noteOf = (r: any, statement?: boolean) => (statement && r.reference && r.note ? String(r.note).split(' · ').filter((x) => x !== 'Ref ' + r.reference).join(' · ') : r.note);
 const kindOf = (type?: string) => (type === 'REVENUE' ? 'income' : type === 'EXPENSE' ? 'cost' : 'money');
 
 function StockLedger({ holder, setHolder, range }: { holder: string | null; setHolder: (h: string) => void; range: Range }) {
@@ -109,10 +112,10 @@ function StockLedger({ holder, setHolder, range }: { holder: string | null; setH
 }
 
 /** Owner: put a cash ledger right. The other side goes to cash shortages and excess. */
-function Adjust({ start, onClose }: { start: string | null; onClose: () => void }) {
+export function Adjust({ start, onClose, preset }: { start: string | null; onClose: () => void; preset?: { diff: number; date: string } }) {
   const qc = useQueryClient();
   const list = (useAccounts().data ?? []).filter((a) => a.code.startsWith('cash:') || a.code === 'jazz' || a.code === 'bank');
-  const [f, setF] = useState({ holder: start, dir: 'in', amount: 0, note: '', date: todayPk() });
+  const [f, setF] = useState({ holder: start, dir: preset && preset.diff < 0 ? 'out' : 'in', amount: Math.abs(preset?.diff ?? 0), note: '', date: preset?.date ?? todayPk() });
   const acc = list.find((a) => a.code === f.holder), after = (acc?.balance ?? 0) + (f.dir === 'in' ? f.amount : -f.amount);
   return (
     <Modal opened onClose={onClose} title="Ledger adjustment"><Stack>
@@ -122,7 +125,7 @@ function Adjust({ start, onClose }: { start: string | null; onClose: () => void 
       <Group grow><NumberInput label="Amount (PKR)" min={0} allowDecimal={false} thousandSeparator="," value={f.amount} onChange={(v) => setF({ ...f, amount: Number(v) || 0 })} /><TextInput type="date" label="Date" max={todayPk()} value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value })} /></Group>
       <TextInput label="Reason" placeholder={acc ? `Counted with ${acc.name}` : 'Why it is adjusted'} value={f.note} onChange={(e) => setF({ ...f, note: e.currentTarget.value })} />
       {acc && f.amount > 0 && <Text size="sm">{acc.group === 'Accounts' ? acc.name : `${acc.name} (${roleName[({ Owner: 'OWNER', Admin: 'ADMIN', 'Branch reps': 'BRANCH_REP', Riders: 'RIDER' } as any)[acc.group]] ?? ''})`}: PKR {signed(acc.balance)} now, PKR {signed(after)} after.</Text>}
-      <Actions><Button variant="default" onClick={onClose}>Cancel</Button><Button disabled={!acc || !f.amount || f.note.trim().length < 5 || !f.date} onClick={async () => { try { const r = await post('/ledger/adjust', f); ok(r.ref + ' saved.'); ['ledger', 'accounts', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); onClose(); } catch (e) { fail(e); } }}>Save adjustment</Button></Actions>
+      <Actions><Button variant="default" onClick={onClose}>Cancel</Button><Button disabled={!acc || !f.amount || f.note.trim().length < 5 || !f.date} onClick={async () => { try { const r = await post('/ledger/adjust', f); ok(r.ref + ' saved.'); ['ledger', 'accounts', 'dashboard', 'day-close'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); onClose(); } catch (e) { fail(e); } }}>Save adjustment</Button></Actions>
     </Stack></Modal>
   );
 }

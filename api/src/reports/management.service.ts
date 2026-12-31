@@ -9,9 +9,12 @@ import { INTERNAL, LedgerService } from '../ledger/ledger.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { ADM, StockService } from '../stock/stock.service';
 import { addDays, isMonth, monthEnd, monthsBetween, range, ReportsService, ym } from './reports.service';
+import { RegisterEditService } from './register-edit.service';
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const OVERDUE_MS = 24 * 36e5;
+const ACCOUNTS = [['jazz', 'JazzCash'], ['bank', 'Bank']];
+interface Holder { userId: string | null; code: string | null; name: string; role: string | null; branch: string | null; cash: number | null; transit: number; stock: Record<string, number> | null; stockNote: string | null }
 interface FlowNode { label: string; values: number[]; total: number; children?: FlowNode[] }
 
 /**
@@ -20,34 +23,25 @@ interface FlowNode { label: string; values: number[]; total: number; children?: 
  */
 @Injectable()
 export class ManagementService {
-  constructor(private prisma: PrismaService, private reports: ReportsService, private ledger: LedgerService, private loyalty: LoyaltyService, private stock: StockService) {}
+  constructor(private prisma: PrismaService, private reports: ReportsService, private ledger: LedgerService, private loyalty: LoyaltyService, private stock: StockService, private edits: RegisterEditService) {}
 
-  // ------------------------------------------------------------------ dashboard
-
-  async dashboard(a: Actor) {
-    const today = todayPk(), sc = await this.reports.scope(a), all = sc.all;
-    const inScope = (branchId: string | null) => (branchId == null ? all : sc.ids.has(branchId));
-    const [sold, goods, users, balances, open, stock, customers] = await Promise.all([
-      this.reports.sold(today, today),
-      this.prisma.transaction.findMany({ where: { type: 'bottleSale', status: 'POSTED', postingDate: toDbDate(today) }, select: { branchId: true, data: true } }),
+  /** Cash and stock with each person and account. For a past day: at its end, with nothing shown in transit. */
+  async holdings(a: Actor, all: boolean, upTo?: string) {
+    const [users, balances, open, stock] = await Promise.all([
       this.prisma.user.findMany({ where: { active: true, role: { not: 'ACCOUNTANT' } }, include: { branch: true }, orderBy: [{ role: 'asc' }, { name: 'asc' }] }),
-      this.prisma.$queryRaw<{ code: string; balance: bigint }[]>`SELECT code, balance FROM account_balances WHERE code LIKE 'cash:%' OR code IN ('jazz','bank')`,
-      this.prisma.handover.findMany({ where: { status: 'OPEN' } }),
-      this.stock.summary(a),
-      this.reports.visibleCustomers(a),
+      upTo ? this.prisma.$queryRaw<{ code: string; balance: bigint }[]>`SELECT a.code, SUM(l.debit - l.credit)::bigint AS balance FROM transaction_lines l JOIN accounts a ON a.id = l.account_id
+          WHERE (a.code LIKE 'cash:%' OR a.code IN ('jazz','bank')) AND l.posting_date <= ${upTo}::date GROUP BY a.code`
+        : this.prisma.$queryRaw<{ code: string; balance: bigint }[]>`SELECT code, balance FROM account_balances WHERE code LIKE 'cash:%' OR code IN ('jazz','bank')`,
+      upTo ? [] : this.prisma.handover.findMany({ where: { status: 'OPEN' } }),
+      this.stock.summary(a, upTo),
     ]);
-    const figures = await this.reports.customerFigures(customers.map((c) => c.id));
-    const f = customers.map((c) => figures.get(c.id)!).filter(Boolean);
-    const count = (v: (x: (typeof f)[number]) => number) => ({ amount: sum(f, (x) => Math.max(0, v(x))), customers: f.filter((x) => v(x) > 0).length });
-    const mine = sold.filter((s) => inScope(s.branchId)), bottles = goods.filter((g) => inScope(g.branchId));
-
     // each person's cash without what he has already sent; that is shown once, in transit
     const visible = users.filter((u) => all || (u.role !== 'OWNER' && !u.branch?.isMaster));
     const ids = new Set(visible.map((u) => u.id));
     const sent = open.filter((h) => ids.has(h.fromUserId)), cashSent = sent.filter((h) => h.kind === 'CASH');
     const balance = (code: string) => Number(balances.find((b) => b.code === code)?.balance ?? 0);
     const places = new Map(stock.places.map((p) => [p.holder, p]));
-    const holders: { code: string | null; name: string; role: string | null; branch: string | null; cash: number | null; transit: number; stock: Record<string, number> | null; stockNote: string | null }[] = [];
+    const holders: Holder[] = [];
     const free = (p: (typeof stock.places)[number]) => Object.fromEntries(p.items.map((i) => [i.productId, i.free]));
     const order = ['OWNER', 'ADMIN', 'BRANCH_REP', 'RIDER'];
     for (const u of [...visible].sort((x, y) => order.indexOf(x.role) - order.indexOf(y.role))) {
@@ -55,17 +49,38 @@ export class ManagementService {
       const place = u.role === 'RIDER' ? undefined : stock.places.find((p) => (u.role === 'OWNER' ? p.master : p.holder === (u.role === 'ADMIN' ? ADM : u.branchId)));
       const shown = place ? places.get(place.holder) : undefined; // two people at one place: the bottles are listed once
       if (place) places.delete(place.holder);
-      holders.push({ code: 'cash:' + u.id, name: u.name, role: u.role, branch: u.branch?.name ?? null, cash: balance('cash:' + u.id) - transit, transit, stock: shown ? free(shown) : null, stockNote: u.role === 'RIDER' ? 'with admin' : place && !shown ? 'counted above' : null });
+      holders.push({ userId: u.id, code: 'cash:' + u.id, name: u.name, role: u.role, branch: u.branch?.name ?? null, cash: balance('cash:' + u.id) - transit, transit, stock: shown ? free(shown) : null, stockNote: u.role === 'RIDER' ? 'with admin' : place && !shown ? 'counted above' : null });
     }
-    for (const p of places.values()) if (p.items.some((i) => i.qty)) holders.push({ code: null, name: p.name, role: null, branch: p.name, cash: null, transit: 0, stock: free(p), stockNote: null });
-    if (all) for (const [code, name] of [['jazz', 'JazzCash'], ['bank', 'Bank']]) holders.push({ code, name, role: null, branch: null, cash: balance(code), transit: 0, stock: null, stockNote: null });
+    for (const p of places.values()) if (p.items.some((i) => i.qty)) holders.push({ userId: null, code: null, name: p.name, role: null, branch: p.name, cash: null, transit: 0, stock: free(p), stockNote: null });
+    if (all) for (const [code, name] of ACCOUNTS) holders.push({ userId: null, code, name, role: null, branch: null, cash: balance(code), transit: 0, stock: null, stockNote: null });
     const transitStock = Object.fromEntries(stock.products.map((p) => [p.id, sum(stock.places, (x) => x.items.find((i) => i.productId === p.id)?.inTransit ?? 0)]));
     const transitCash = sum(cashSent, (h) => h.amount);
+    return { products: stock.products, holders, sent, cashSent, transitCash, inTransit: { cash: transitCash, stock: transitStock },
+      total: { cash: sum(holders, (h) => h.cash ?? 0) + transitCash, stock: Object.fromEntries(stock.products.map((p) => [p.id, sum(holders, (h) => h.stock?.[p.id] ?? 0) + transitStock[p.id]])) } };
+  }
+
+  // ------------------------------------------------------------------ dashboard
+
+  async dashboard(a: Actor) {
+    const today = todayPk(), sc = await this.reports.scope(a), all = sc.all;
+    const inScope = (branchId: string | null) => (branchId == null ? all : sc.ids.has(branchId));
+    const [sold, goods, held, customers] = await Promise.all([
+      this.reports.sold(today, today),
+      this.prisma.transaction.findMany({ where: { type: 'bottleSale', status: 'POSTED', postingDate: toDbDate(today) }, select: { branchId: true, data: true } }),
+      this.holdings(a, all),
+      this.reports.visibleCustomers(a),
+    ]);
+    const figures = await this.reports.customerFigures(customers.map((c) => c.id));
+    const f = customers.map((c) => figures.get(c.id)!).filter(Boolean);
+    const count = (v: (x: (typeof f)[number]) => number) => ({ amount: sum(f, (x) => Math.max(0, v(x))), customers: f.filter((x) => v(x) > 0).length });
+    const mine = sold.filter((s) => inScope(s.branchId)), bottles = goods.filter((g) => inScope(g.branchId));
+
+    const { holders, inTransit, total, sent, cashSent, transitCash } = held;
 
     const pnl = all ? (await this.reports.pnl(ym(today), ym(today))).totals : null;
     return {
-      date: today, products: stock.products, holders,
-      inTransit: { cash: transitCash, stock: transitStock }, total: { cash: sum(holders, (h) => h.cash ?? 0) + transitCash, stock: Object.fromEntries(stock.products.map((p) => [p.id, sum(holders, (h) => h.stock?.[p.id] ?? 0) + transitStock[p.id]])) },
+      date: today, products: held.products, holders,
+      inTransit, total,
       cashInTransit: { amount: transitCash, count: cashSent.length }, overdue: sent.filter((h) => Date.now() - h.createdAt.getTime() >= OVERDUE_MS).length,
       sales: { amount: sum(mine, (s) => s.revenue) + sum(bottles, (g: any) => g.data?.bill ?? 0), count: mine.filter((s) => s.parts.length).length + bottles.length, litres: sum(mine, (s) => s.litres) },
       month: pnl && { month: ym(today), sales: pnl.revenueTotal, expenses: pnl.expensesTotal, profit: pnl.netTotal },
@@ -116,9 +131,10 @@ export class ManagementService {
     ]);
     const cust = new Map(customers.map((c) => [c.id, c])), staff = new Map(users.map((u) => [u.id, u.branchId])), branch = new Map(branches.map((b) => [b.id, b.name]));
     const shown = await noteCodes(this.prisma);
+    const blocked = await this.edits.blockedMap(txs);
     const isCash = (code: string) => code.startsWith('cash:') || code === 'jazz' || code === 'bank';
     const rows = txs.map((t) => {
-      const c = t.customerId ? cust.get(t.customerId) : null, d = t.data as any;
+      const c = t.customerId ? cust.get(t.customerId) : null, d = t.data as any, last = (d?.history ?? []).at(-1);
       const branchId = t.branchId ?? c?.area?.branchId ?? staff.get(t.createdById ?? '') ?? null;
       const side = (k: 'debit' | 'credit') => t.lines.filter((l) => l[k]).map((l) => ({ code: l.account.code, name: l.account.name, amount: l[k] }));
       return {
@@ -126,6 +142,7 @@ export class ManagementService {
         customer: c ? { id: c.id, name: c.name, number: c.number, idn: c.idn } : null, description: shown(t.note, t.type), by: t.createdBy, edited: !!d?.history?.length, amount: d?.bill || t.amount || sum(t.lines, (l) => l.debit),
         sales: sum(t.lines.filter((l) => l.account.code.startsWith('rev:')), (l) => l.credit - l.debit), pl: sum(t.lines.filter((l) => /^(rev|exp):/.test(l.account.code)), (l) => l.credit - l.debit),
         cash: sum(t.lines.filter((l) => isCash(l.account.code)), (l) => l.debit - l.credit), debits: side('debit'), credits: side('credit'),
+        updatedBy: last ? (last.editedBy ?? last.by ?? null) : null, updatedAt: last?.at ?? null, blocked: blocked.get(t.id) ?? null,
       };
     });
     return { from, to, rows };

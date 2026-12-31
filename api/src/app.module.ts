@@ -47,6 +47,8 @@ import { ReportsService } from './reports/reports.service';
 import { ReportsController } from './reports/reports.controller';
 import { ManagementService } from './reports/management.service';
 import { ManagementController } from './reports/management.controller';
+import { RegisterEditService } from './reports/register-edit.service';
+import { RegisterEditController } from './reports/register-edit.controller';
 import { SetupListsController } from './setup/setup-lists.controller';
 
 @Controller()
@@ -58,9 +60,9 @@ class HealthController {
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret-change-me' })],
-  controllers: [HealthController, AuthController, UsersController, SetupController, SetupListsController, ManagementController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, StockController, DashboardController, CustAppController, CustAppAdminController, ReportsController],
+  controllers: [HealthController, AuthController, UsersController, SetupController, SetupListsController, ManagementController, RegisterEditController, CustomersController, MeController, LedgerController, DayCloseController, AuditController, DeliveriesController, BottlesController, HandoversController, OffDayController, MoneyController, BranchController, StockController, DashboardController, CustAppController, CustAppAdminController, ReportsController],
   providers: [
-    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, StatementsService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, StockService, NotifyService, LoyaltyService, StoreService, PhotosService, CustAppService, ReportsService, ManagementService,
+    PrismaService, SmsService, AuditService, AccountsService, PostingService, LedgerService, AuthService, PricingService, CustomersService, BottlesService, StatementsService, DeliveriesService, HandoversService, OffDayService, BalanceMovesService, MoneyService, BranchService, StockService, NotifyService, LoyaltyService, StoreService, PhotosService, CustAppService, ReportsService, ManagementService, RegisterEditService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: DbErrorsFilter },
   ],

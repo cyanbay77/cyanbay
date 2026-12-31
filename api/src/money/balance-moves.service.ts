@@ -6,7 +6,8 @@ import { fromDbDate, isIsoDate, todayPk, toDbDate } from '../common/dates';
 import { AuditService } from '../audit/audit.service';
 import { PostingService } from '../ledger/posting.service';
 import { LedgerService } from '../ledger/ledger.service';
-import { BottlesService } from '../bottles/bottles.service';
+import { BottlesService, customerLock, settleMax } from '../bottles/bottles.service';
+import { lockFor, money } from '../common/lock';
 import { NotifyService } from '../notify/notify.service';
 
 type Dir = 'dep2water' | 'water2dep';
@@ -56,6 +57,48 @@ export class BalanceMovesService {
     return this.view(tx);
   }
 
+  async canSettle(actor: Actor, customerId: string) {
+    try { await mayActOn(this.prisma, actor, customerId); return true; } catch (e) { if (e instanceof ForbiddenException) return false; throw e; }
+  }
+
+  /** A settlement never takes more than the water owed or the refundable deposit. */
+  private async checkSettle(db: Db, customerId: string, amount: number, except?: string) {
+    const waiting = (await db.transaction.findMany({ where: { type: 'balMove', customerId, status: 'PENDING', id: except ? { not: except } : undefined } })).filter((t: any) => t.data?.dir === 'dep2water');
+    const limit = settleMax(await this.ledger.balance('ar:' + customerId, undefined, db), (await this.bottles.summary(customerId, db)).due, waiting.reduce((s, t) => s + (t.amount ?? 0), 0));
+    if (amount > limit) throw new BadRequestException(limit ? `At most ${money(limit)} of the water bill can be settled from the deposit.` : 'Nothing can be settled now: the customer owes no water bill or has no refundable deposit left.');
+  }
+
+  /** Decides a bottle return and, with `settleAmount`, pays the water bill from the refundable deposit in the same step. */
+  async decideReturn(actor: Actor, moveId: string, d: { qty: number; depositAmount?: number; reason?: string; settleAmount?: number }) {
+    const amount = d.settleAmount ?? 0, owner = actor.role === 'OWNER';
+    if (amount && !d.qty) throw new BadRequestException('Accept at least one bottle to settle the water bill.');
+    let made: any = null;
+    const r = await this.bottles.decide(actor, moveId, d.qty, d.depositAmount, d.reason, {
+      before: async (db, customerId) => {
+        if (amount) await mayActOn(db, actor, customerId);
+        const earlier = (await db.transaction.findMany({ where: { type: 'balMove', customerId, status: { in: ['PENDING', 'POSTED'] } } })).filter((t: any) => t.data?.bottleMoveId === moveId);
+        for (const t of earlier) {
+          if (!owner && (t.status === 'POSTED' || t.createdById !== actor.id)) throw new ForbiddenException('This return has a water settlement. Only the owner can change it.');
+          await db.transactionLine.deleteMany({ where: { transactionId: t.id } });
+          await db.transaction.update({ where: { id: t.id }, data: { status: 'CANCELLED', data: { ...(t.data as any), settledBy: actor.name, settleReason: 'Bottle return changed' } } });
+          await this.audit.log(actor, 'Balance move cancelled', `${t.ref} · PKR ${t.amount}`, 'Bottle return changed', {}, db);
+        }
+      },
+      after: async (db, customerId, qty) => {
+        if (!amount) return;
+        await this.checkSettle(db, customerId, amount);
+        const c = await db.customer.findUniqueOrThrow({ where: { id: customerId } });
+        const note = `Water settlement on return of ${qty} × 19L`;
+        const { tx } = await this.posting.postWith(db, actor, { type: 'balMove', postingDate: todayPk(), customerId, amount, note, data: { dir: 'dep2water', requestedBy: actor.name, bottleMoveId: moveId },
+          ...(owner ? { lines: this.lines(customerId, 'dep2water', amount) } : { status: 'PENDING' as const, lines: [] }) });
+        if (owner) await this.notify.notify(customerId, 'adjust', `PKR ${amount} moved from your deposit to your water bill. Your total balance is unchanged.`, db);
+        await this.audit.log(actor, owner ? 'Balance moved' : 'Balance move requested', `${tx.ref} · ${c.number} · ${c.name} · PKR ${amount} deposit → water bill`, note, { bottleMoveId: moveId }, db);
+        made = tx;
+      },
+    });
+    return { ...r, settlement: made ? this.view(made) : null };
+  }
+
   async pending(actor: Actor) {
     const rows = await this.prisma.transaction.findMany({ where: { type: 'balMove', status: 'PENDING' }, orderBy: { createdAt: 'asc' } });
     const out = [];
@@ -78,9 +121,18 @@ export class BalanceMovesService {
     if (action === 'reject' && String(f.reason || '').trim().length < 5) throw new BadRequestException('Write the reason (a few words).');
     if (action === 'approve' || action === 'change') this.check(dir, amount, reason);
     const posted = t.status === 'POSTED' || action === 'approve';
+    const linked = !!(t.data as any)?.bottleMoveId;
     const r = await this.prisma.$transaction(async (db: Db) => {
+      if (linked) {
+        await lockFor(db, customerLock(t.customerId!));
+        if ((await db.transaction.findUniqueOrThrow({ where: { id } })).status !== t.status) throw new BadRequestException('This move was just changed. Refresh and try again.');
+      }
       await db.transactionLine.deleteMany({ where: { transactionId: id } });
       const status = action === 'reject' ? 'REJECTED' : action === 'cancel' ? 'CANCELLED' : posted ? 'POSTED' : 'PENDING';
+      if (linked && (action === 'approve' || action === 'change')) {
+        if (dir !== 'dep2water') throw new BadRequestException('A water settlement only moves deposit to the water bill.');
+        await this.checkSettle(db, t.customerId!, amount, id);
+      }
       const u = await db.transaction.update({ where: { id }, data: { status, amount, note: action === 'change' || action === 'approve' ? reason.trim() : t.note, data: { ...(t.data as any), dir, settledBy: actor.name, settleReason: action === 'reject' || action === 'cancel' ? f.reason ?? null : undefined } } });
       if (status === 'POSTED') {
         const accs = await db.account.findMany({ where: { code: { in: ['ar:' + t.customerId, 'dep:' + t.customerId] } } });
@@ -95,6 +147,6 @@ export class BalanceMovesService {
   }
 
   view(t: any) {
-    return { id: t.id, ref: t.ref, status: t.status, dir: t.data?.dir, amount: t.amount, reason: t.note, postingDate: fromDbDate(t.postingDate), requestedBy: t.createdBy, createdAt: t.createdAt };
+    return { id: t.id, ref: t.ref, status: t.status, dir: t.data?.dir, amount: t.amount, reason: t.note, postingDate: fromDbDate(t.postingDate), requestedBy: t.createdBy, createdAt: t.createdAt, settlement: !!t.data?.bottleMoveId };
   }
 }
