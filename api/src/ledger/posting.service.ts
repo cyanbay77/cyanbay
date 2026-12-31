@@ -1,10 +1,9 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client';
 import { TxStatus } from '../generated/prisma/enums';
 import { Db, PrismaService } from '../common/prisma.service';
 import { Actor, lockRoleFor } from '../common/auth.types';
 import { isIsoDate, toDbDate } from '../common/dates';
-import { AccountsService } from './accounts.service';
 
 export interface LineInput { account: string; debit?: number; credit?: number }
 
@@ -31,7 +30,7 @@ export interface PostInput {
  */
 @Injectable()
 export class PostingService {
-  constructor(private prisma: PrismaService, private accounts: AccountsService) {}
+  constructor(private prisma: PrismaService) {}
 
   private check(input: PostInput) {
     if (!input.type) throw new BadRequestException('Entry type is required.');
@@ -56,8 +55,14 @@ export class PostingService {
       const dup = await db.transaction.findUnique({ where: { clientId: input.clientId }, include: { lines: true } });
       if (dup) return { tx: dup, duplicate: true }; // the phone sent it again: already posted, nothing changes
     }
+    const codes = [...new Set((input.lines || []).map((l) => l.account))];
+    const found = codes.length ? await db.account.findMany({ where: { code: { in: codes } } }) : [];
     const accIds: Record<string, string> = {};
-    for (const l of input.lines || []) if (!accIds[l.account]) accIds[l.account] = (await this.accounts.byCode(l.account, db)).id;
+    for (const code of codes) {
+      const a = found.find((x) => x.code === code);
+      if (!a) throw new NotFoundException('Account not found: ' + code);
+      accIds[code] = a.id;
+    }
     const tx = await db.transaction.create({
       data: {
         type: input.type, postingDate: toDbDate(input.postingDate), createdById: actor.kind === 'staff' ? actor.id : null, createdBy: actor.name,

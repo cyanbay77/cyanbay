@@ -75,8 +75,12 @@ export class BranchService {
   // ------------------------------------------------------------------ prices and customer checks
 
   private async rates(db: Db, branchId: string, customerId: string | null, date: string) {
-    const goods = await this.pricing.goodsPrices(branchId, customerId, date, db);
-    return { ...(await this.pricing.counterPrices(branchId, customerId, date, db)), ...Object.fromEntries((await db.product.findMany({ where: { kind: 'GOODS', active: true } })).filter((p) => goods[p.id] != null).map((p) => [p.id, goods[p.id]])) } as Record<string, number>;
+    const [goods, counter, goodsProducts] = await Promise.all([
+      this.pricing.goodsPrices(branchId, customerId, date, db),
+      this.pricing.counterPrices(branchId, customerId, date, db),
+      db.product.findMany({ where: { kind: 'GOODS', active: true } }),
+    ]);
+    return { ...counter, ...Object.fromEntries(goodsProducts.filter((p) => goods[p.id] != null).map((p) => [p.id, goods[p.id]])) } as Record<string, number>;
   }
 
   /** Why nothing can be sold to this customer right now, or null. */
