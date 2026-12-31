@@ -32,7 +32,8 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
   const [who, setWho] = useState<Picked | null>(old?.customer ? { number: old.customer, name: entry!.other, status: 'ACTIVE' } : null);
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries((old?.items ?? []).map((i) => [i.productId, i.qty])));
   const [cash, setCash] = useState(!old ? '' : fk === 'payment' || fk === 'expense' ? String(old.amount ?? '') : old.customer || fk === 'refill' ? String(old.cash ?? '') : '');
-  const [cashOn, setCashOn] = useState(fk !== 'refill' || (!!old && (old.cash ?? 0) > 0));
+  const [fullCash, setFullCash] = useState(fk !== 'refill' || !old || (old.cash ?? 0) === (old.bill ?? entry?.amount ?? 0));
+  const [chargedStr, setChargedStr] = useState(old && fk === 'refill' ? String(old.bill ?? entry?.amount ?? '') : '');
   const [cat, setCat] = useState(old?.category ?? 'exp:fuel');
   const [note, setNote] = useState(fk === 'expense' ? old?.note ?? '' : '');
   const [typed, setTyped] = useState(''); // what is in the search box
@@ -50,25 +51,31 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
   const items = !sale ? [] : (home?.products ?? []).filter((p) => p.group === fk).map((p) => ({ ...p, price: (c ? c.rates[p.id] : p.price) ?? null, stock: p.stock == null ? null : Math.max(0, p.stock) + had(p.id), qty: qty[p.id] ?? 0 }));
   const bottles = qty[DEP] ?? 0;
   const total = isDep ? bottles * (c?.depositRate ?? 0) : items.reduce((s, i) => s + i.qty * (i.price ?? 0), 0);
+  const openLitres = fk === 'refill' ? (qty.OPEN ?? 0) : 0, flex = openLitres > 0;
+  const minBill = Math.max(1, total - 10), maxBill = total + 10;
+  const charged = fk === 'refill' && flex && chargedStr !== '' ? toNum(chargedStr) : total;
   // the balance shown by the API still includes the entry being corrected, so the API alone checks limits for that customer
   const sameCust = !!old && !!c && old.customer === c.number;
   const bal = c?.waterBalance ?? 0;
-  const cashNum = fk === 'refill' && !cashOn ? 0 : cash !== '' ? toNum(cash) : fk === 'expense' || fk === 'payment' || c || isDep || fk === 'give' ? 0 : total;
+  const cashNum = fk === 'refill' ? (fullCash ? charged : cash !== '' ? toNum(cash) : 0) : cash !== '' ? toNum(cash) : fk === 'expense' || fk === 'payment' || c || isDep || fk === 'give' ? 0 : total;
   const inHand = home?.cash.inHand ?? 0;
   const depDue = Math.max(0, c?.depositDue ?? 0), refundable = Math.max(0, -(c?.depositDue ?? 0)); // refundable only once a return is approved
   const water = Math.max(0, bal), advance = Math.max(0, -bal), walletGive = refundable + advance, payable = water + depDue, givesCash = fk === 'return' || fk === 'give';
-  const most = c ? Math.max(0, bal + total) + (fk === 'payment' ? depDue : 0) + c.overpayLimit : 0;
+  const dueBill = fk === 'refill' ? charged : total;
+  const most = c ? Math.max(0, bal + dueBill) + (fk === 'payment' ? depDue : 0) + c.overpayLimit : 0;
   const rentMost = Math.max(0, (c?.depositDue ?? 0) + total);
   const short = items.find((i) => i.stock != null && i.qty > i.stock);
   const withCust = c ? c.bottles - c.returnsWaiting : 0;
-  const refused = !!c && !sameCust && !!c.blocked && ((sale && total > 0) || (fk === 'rent' && c.status === 'DEACTIVATED'));
+  const refused = !!c && !sameCust && !!c.blocked && ((sale && dueBill > 0) || (fk === 'rent' && c.status === 'DEACTIVATED'));
 
   let block = '';
   if (pending) block = who!.name + ' is waiting for owner approval.';
   else if (F.cust === 'required' && !who) block = 'Pick the customer first.';
   else if (!who && sale && typed.trim() && total > 0) block = 'Tap the customer in the list above, or clear the search box for a walk-in.';
-  else if (!who && sale && cash !== '' && cashNum > total) block = `Walk-in customers pay exactly PKR ${fmt(total)}. They can’t pay more than what is due.`;
-  else if (fk === 'refill' && !who && total > 0 && (!cashOn || cashNum < total)) block = `Walk-in sales are cash only. Turn on cash received and collect PKR ${fmt(total)}.`;
+  else if (flex && (charged < minBill || charged > maxBill)) block = `The refill amount can be PKR ${fmt(minBill)} to PKR ${fmt(maxBill)}.`;
+  else if (!who && sale && cash !== '' && cashNum > dueBill) block = `Walk-in customers pay exactly PKR ${fmt(dueBill)}. They can’t pay more than what is due.`;
+  else if (fk === 'refill' && !who && dueBill > 0 && cashNum !== dueBill) block = `Walk-in sales are cash only. Collect PKR ${fmt(dueBill)}.`;
+  else if (fk === 'sell' && !who && total > 0 && cashNum < total) block = `Walk-in sales are cash only. Collect PKR ${fmt(total)}.`;
   else if (fk === 'expense' && home && cashNum > inHand + (old?.amount ?? 0)) block = `You hold only PKR ${fmt(inHand)}. An expense can’t be more than the cash with you.`;
   else if (c && !sameCust && (fk === 'payment' || sale) && cashNum > most) block = `At most PKR ${fmt(most)} can be taken: ${fk === 'payment' && depDue ? 'the water bill and bottle deposit' : 'the bill'} plus PKR ${fmt(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer’s advance.`;
   else if (short) block = `Only ${short.stock} × ${short.name} in stock.`;
@@ -85,23 +92,24 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
   const refusedId = refused ? c!.id : '';
   useEffect(() => { if (refusedId && told.current !== refusedId) { told.current = refusedId; post('/branch/blocked-sales', { customerId: refusedId }).catch(() => { told.current = ''; }); } }, [refusedId]);
 
-  const ready = !!home && (!who || !!c) && (fk === 'expense' || fk === 'payment' || fk === 'give' ? cashNum > 0 : isDep ? bottles > 0 : total > 0);
+  const ready = !!home && (!who || !!c) && (fk === 'expense' || fk === 'payment' || fk === 'give' ? cashNum > 0 : isDep ? bottles > 0 : dueBill > 0);
   const locOk = loc === 'on' || loc === 'waiting' || loc === 'unavailable';
   const canPost = ready && !block && !home!.closed && locOk && !busy;
   const change = (f: () => void) => { f(); setErr(''); };
-  const step = (id: string, d: number) => change(() => setQty((q) => ({ ...q, [id]: Math.max(0, (q[id] ?? 0) + d) })));
-  const pick = (p: Picked | null) => change(() => { setWho(p); if (!old) { setCash(''); if (fk === 'refill') setCashOn(false); } });
-  const setRefillCash = (on: boolean) => change(() => { setCashOn(on); setCash(on ? '0' : ''); });
+  const step = (id: string, d: number) => change(() => { setQty((q) => ({ ...q, [id]: Math.max(0, (q[id] ?? 0) + d) })); setChargedStr(''); });
+  const pick = (p: Picked | null) => change(() => { setWho(p); setChargedStr(''); if (!old) { setCash(''); if (fk === 'refill') setFullCash(true); } });
+  const setFull = (on: boolean) => change(() => { setFullCash(on); if (!on) setCash(''); });
+  const setOpen = (n: number) => change(() => { setQty({ ...qty, OPEN: n }); setChargedStr(''); });
 
   const save = async () => {
     if (!canPost) return;
-    if (sale && !c && cashNum < total) return setErr(`Walk-in sales are cash only. Collect PKR ${fmt(total)}.`);
+    if (sale && !c && cashNum < dueBill) return setErr(`Walk-in sales are cash only. Collect PKR ${fmt(dueBill)}.`);
     setBusy(true); setErr('');
     const lines = items.filter((i) => i.qty).map((i) => ({ productId: i.id, qty: i.qty }));
     const add = (path: string, body: object, once = true) => (entry ? patch('/branch/entries/' + entry.id, body) : post(path, once ? { ...body, clientId: clientId.current } : body));
     try {
       let r: any, msg = '';
-      if (sale) { r = await add('/branch/counter-sales', { customerId: c?.id ?? (entry ? null : undefined), items: lines, cash: cashNum }); msg = `PKR ${fmt(total)} ${F.label.toLowerCase()}${c ? ' for ' + c.name : ''}.`; }
+      if (sale) { r = await add('/branch/counter-sales', { customerId: c?.id ?? (entry ? null : undefined), items: lines, cash: cashNum, ...(fk === 'refill' ? { bill: charged } : {}) }); msg = `PKR ${fmt(dueBill)} ${F.label.toLowerCase()}${c ? ' for ' + c.name : ''}.`; }
       else if (fk === 'payment') { r = await add('/branch/payments', { customerId: c!.id, amount: cashNum }); msg = `PKR ${fmt(cashNum)} collected from ${c!.name}.`; }
       else if (fk === 'expense') { r = await add('/branch/expenses', { amount: cashNum, category: cat, note: note.trim() }); msg = `Expense PKR ${fmt(cashNum)} recorded.`; }
       else if (fk === 'rent') { r = await add('/branch/rentals', { customerId: c!.id, qty: bottles, cash: cashNum }, false); msg = `${bottles} × 19L rented to ${c!.name}, cash received PKR ${fmt(cashNum)}.`; }
@@ -121,10 +129,10 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
     : fk === 'rent' ? (c && bottles && cashNum < rentMost ? `PKR ${fmt(rentMost - cashNum)} bottle deposit stays due from the customer.` : 'Collected into your cash.')
     : fk === 'give' ? (!c ? 'Paid from your cash.' : walletGive ? `Paid from your cash. Wallet after: PKR ${fmt(Math.max(0, walletGive - cashNum))}.` : c.returnsWaiting ? 'Nothing to give yet: the deposit is refundable once the owner or admin approves the return.' : 'Nothing to give: the wallet is PKR 0.')
     : fk === 'return' ? (!c ? 'Paid from your cash.' : refundable ? `Paid from your cash. PKR ${fmt(Math.max(0, refundable - cashNum))} stays refundable.` : 'Nothing to give yet: the deposit is refundable once the owner or admin approves the return.')
-    : c ? (sameCust ? 'The customer’s balance is worked out again when you save.' : balanceAfter(c, total, cashNum))
-    : fk === 'payment' ? 'Balance after: PKR 0' : total === 0 ? 'Add the bottles or litres first.' : cashNum < total ? 'Walk-in sales are cash only.' : 'Change to give: PKR ' + fmt(cashNum - total);
+    : c ? (sameCust ? 'The customer’s balance is worked out again when you save.' : balanceAfter(c, dueBill, cashNum))
+    : fk === 'payment' ? 'Balance after: PKR 0' : dueBill === 0 ? 'Add the bottles or litres first.' : cashNum < dueBill ? 'Walk-in sales are cash only.' : 'Change to give: PKR ' + fmt(cashNum - dueBill);
   const label = entry ? 'Save changes' : fk === 'payment' ? `Post payment · PKR ${fmt(cashNum)}` : fk === 'expense' ? `Post expense · PKR ${fmt(cashNum)}` : fk === 'rent' ? `Rent out bottle · cash PKR ${fmt(cashNum)}`
-    : fk === 'return' ? `Receive bottle back · ${bottles} × 19L` : fk === 'give' ? `Give cash · PKR ${fmt(cashNum)}` : `Post ${F.label.toLowerCase()} · PKR ${fmt(total)}`;
+    : fk === 'return' ? `Receive bottle back · ${bottles} × 19L` : fk === 'give' ? `Give cash · PKR ${fmt(cashNum)}` : `Post ${F.label.toLowerCase()} · PKR ${fmt(dueBill)}`;
   const back = () => nav('/', { replace: true });
 
   return (
@@ -162,12 +170,18 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
             <div className="item" key={i.id}>
               <div className="col2"><span className="t14b">{i.name}</span><span className="s12">{i.price == null ? 'No price set' : 'PKR ' + fmt(i.price)}{i.id === 'OPEN' && i.price != null ? ' per litre · type the litres' : ''}{i.stock != null ? ` · ${i.stock} in stock` : ''}</span></div>
               {i.id === 'OPEN'
-                ? <label className="litres"><input type="number" inputMode="numeric" min={0} placeholder="0" disabled={i.price == null} value={i.qty || ''} onChange={(e) => change(() => setQty({ ...qty, [i.id]: toNum(digits(e.target.value)) }))} aria-label="Litres of open water" />litres</label>
+                ? <label className="litres"><input type="number" inputMode="numeric" min={0} placeholder="0" disabled={i.price == null} value={i.qty || ''} onChange={(e) => setOpen(toNum(digits(e.target.value)))} aria-label="Litres of open water" />litres</label>
                 : <Stepper name={i.name} qty={i.qty} disabled={i.price == null} step={(d) => step(i.id, d)} />}
             </div>
           ))}
           {isDep && <div className="item"><div className="col2"><span className="t14b">19L bottles</span><span className="s12">{c ? `Deposit PKR ${fmt(c.depositRate)} each` : 'Deposit as per the customer’s prices'}</span></div><Stepper name="19L bottles" qty={bottles} step={(d) => step(DEP, d)} /></div>}
           <div className="total"><span>{fk === 'rent' ? 'Bottle deposit' : fk === 'return' ? 'Deposit value of bottles (refundable after approval)' : 'Total'}</span><strong>PKR {fmt(total)}</strong></div>
+          {flex && (
+            <>
+              <label className="charge">Charge (PKR)<input type="text" inputMode="numeric" value={chargedStr !== '' ? chargedStr : String(total)} onFocus={(e) => e.target.select()} onChange={(e) => change(() => setChargedStr(digits(e.target.value)))} /></label>
+              <span className="charge-hint">Open litres can be charged PKR 10 more or less, from PKR {fmt(minBill)} to PKR {fmt(maxBill)}.</span>
+            </>
+          )}
         </section>
       )}
 
@@ -182,12 +196,12 @@ function TxForm({ fk, entry }: { fk: FormKey; entry?: Entry }) {
       {F.cash && (
         <section className="card pad12 cash-card">
           {fk === 'refill' && (
-            <div className="cash-toggle">
-              <span>Cash received</span>
-              <button type="button" role="switch" aria-checked={cashOn} aria-label="Cash received" className={'sw' + (cashOn ? ' on' : '')} onClick={() => setRefillCash(!cashOn)}><i /></button>
-            </div>
+            <label className="cash-check">
+              <input type="checkbox" checked={fullCash} onChange={(e) => setFull(e.target.checked)} />
+              Full cash received
+            </label>
           )}
-          {(fk !== 'refill' || cashOn) && (
+          {(fk !== 'refill' || !fullCash) && (
             <label className="cash-in">{fk === 'expense' ? 'Amount paid (PKR)' : givesCash ? 'Cash given (PKR)' : fk === 'refill' ? 'Amount (PKR)' : 'Cash received (PKR)'}<input type="text" inputMode="numeric" value={cash} placeholder={fk === 'payment' || fk === 'refill' ? '' : String(cashNum)} onFocus={(e) => e.target.select()} onChange={(e) => change(() => setCash(digits(e.target.value)))} /></label>
           )}
           <span className="after">{after}</span>

@@ -17,9 +17,10 @@ import { ReportsService } from '../reports/reports.service';
 import { MoneyService } from '../money/money.service';
 import { NotifyService } from '../notify/notify.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
+import { applyAdjust, resolveBill } from './open-bill';
 
-export interface SaleInput { customerId?: string | null; items: StockItem[]; cash: number }
-export interface EditInput { customerId?: string | null; items?: StockItem[]; cash?: number; amount?: number; category?: string; note?: string }
+export interface SaleInput { customerId?: string | null; items: StockItem[]; cash: number; bill?: number; fallbackBill?: number }
+export interface EditInput { customerId?: string | null; items?: StockItem[]; cash?: number; bill?: number; amount?: number; category?: string; note?: string }
 export type LocationStatus = 'ON' | 'BLOCKED' | 'UNAVAILABLE' | 'OFF';
 
 const LEDGER_DAYS = 90;
@@ -145,13 +146,16 @@ export class BranchService {
     const c = d.customerId ? await this.customer(db, d.customerId) : null;
     const rates = await this.rates(db, branchId, c?.id ?? null, date), revenue: Record<string, number> = {};
     const items = [...qty].map(([productId, q]) => ({ productId, qty: q, rate: rates[productId], product: products.find((p) => p.id === productId)! }));
-    let bill = 0;
+    let listBill = 0;
     for (const i of items) {
       if (i.rate == null) throw new BadRequestException(`No counter price for ${i.product.name}.`);
       const amt = i.qty * i.rate, acc = i.product.revenueAccountCode || 'rev:bottles';
-      bill += amt;
+      listBill += amt;
       if (amt) revenue[acc] = (revenue[acc] ?? 0) + amt;
     }
+    const openQty = qty.get('OPEN') ?? 0;
+    const bill = resolveBill(listBill, openQty, d.bill, d.fallbackBill);
+    applyAdjust(revenue, bill - listBill, items.find((i) => i.productId === 'OPEN')?.product.revenueAccountCode || 'rev:open');
     if (!bill) throw new BadRequestException('There is nothing to charge.');
     const credits: LineInput[] = Object.entries(revenue).map(([account, credit]) => ({ account, credit }));
     let lines: LineInput[], split = null as ReturnType<typeof DeliveriesService.split> | null;
@@ -171,7 +175,7 @@ export class BranchService {
     const note = type === 'counterSale' ? billed.map((b) => `${b.qty} × ${b.productId}`).join(', ') : items.map((i) => `${i.qty} × ${i.product.name}`).join(', ');
     return { type, c, bill, cash: c ? d.cash : bill, split, lines, tracked, note, items: billed,
       text: items.map((i) => (i.productId === 'OPEN' ? `${i.qty} L open water` : i.productId === 'R19' ? `${i.qty} × 19L` : i.productId === 'R13' ? `${i.qty} × 13L` : `${i.qty} × ${i.product.name}`)).join(', '),
-      data: { items: billed, bill, cash: c ? d.cash : bill, split, walkIn: !c } };
+      data: { items: billed, bill, listBill, adjust: bill - listBill, cash: c ? d.cash : bill, split, walkIn: !c } };
   }
 
   private cashLines(actor: Actor, c: { id: string }, cash: number, split: { water: number; deposit: number; advance: number }): LineInput[] {
@@ -370,7 +374,7 @@ export class BranchService {
           next = { customerId: p.c.id, amount, method: 'cash', note: p.note, data: p.data, lines: p.lines, what: `${money(amount)} cash from ${p.c.name}` };
         } else {
           const old = t.data as any;
-          const p = await this.planSale(db, actor, branchId, date, { customerId: d.customerId === undefined ? t.customerId : d.customerId, items: d.items ?? old.items, cash: d.cash ?? old.cash ?? 0 });
+          const p = await this.planSale(db, actor, branchId, date, { customerId: d.customerId === undefined ? t.customerId : d.customerId, items: d.items ?? old.items, cash: d.cash ?? old.cash ?? 0, bill: d.bill, fallbackBill: old.bill });
           if (p.type !== t.type) throw new BadRequestException('Record the refill and the bottles sold as two entries.');
           if (p.tracked.length) await this.stock.move(db, id, date, branchId, p.tracked, -1);
           if (p.c) await this.loyalty.earn(db, p.c.id, p.items, date, id);
@@ -431,7 +435,7 @@ export class BranchService {
       const locked = closes.some((x) => x.role === t.lockRole && fromDbDate(x.date) === date);
       return {
         id: t.id, ref: t.ref, type: t.type, note: t.note, other, date, createdAt: t.createdAt, amount: t.type === 'counterSale' || t.type === 'bottleSale' ? d.bill ?? t.amount : t.amount, paid: d.cash ?? null, move, balance: run, locked, edited: !!d.history?.length,
-        edit: !locked && t.createdById === actor.id && EDITABLE.includes(t.type) ? { customer: c?.number ?? null, items: d.items ?? null, cash: d.cash ?? 0, amount: t.amount, category: d.category ?? null, note: t.note } : null,
+        edit: !locked && t.createdById === actor.id && EDITABLE.includes(t.type) ? { customer: c?.number ?? null, items: d.items ?? null, cash: d.cash ?? 0, bill: d.bill ?? t.amount, amount: t.amount, category: d.category ?? null, note: t.note } : null,
       };
     });
   }

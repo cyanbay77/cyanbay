@@ -68,7 +68,7 @@ function start(f: Form) {
   return {
     qty, cost, empties: f.empties19 ?? 0, cash: f.cash ?? 0, deposit: f.depositPart ?? 0, amount: f.handover?.amount ?? f.amount ?? 0,
     customerId: f.customer?.id ?? null, category: f.category, note: f.note ?? '', reference: f.reference ?? '', tid: f.tid ?? f.handover?.tid ?? '',
-    bottles: f.qty ?? 0, name: f.name ?? '', phone: f.phone ?? '', paidFrom: f.paidFrom ?? 'cash', dir: f.dir ?? 'in',
+    bottles: f.qty ?? 0, name: f.name ?? '', phone: f.phone ?? '', paidFrom: f.paidFrom ?? 'cash', dir: f.dir ?? 'in', bill: f.bill ?? f.amount ?? 0,
     stockQty: f.stockQty ?? 0, stockProduct: f.stockProduct, handoverItems, lines: (f.lines ?? []).map((l: any) => ({ account: l.account, debit: l.debit || undefined, credit: l.credit || undefined })),
   };
 }
@@ -77,7 +77,10 @@ function payload(f: Form, v: any) {
   const items: Item[] = (f.products ?? []).map((p: any) => ({ productId: p.productId, qty: v.qty[p.productId] ?? 0, cost: v.cost[p.productId] ?? 0 })).filter((i: Item) => i.qty);
   if (f.kind === 'delivery') return { items: items.map(({ productId, qty }: Item) => ({ productId, qty })), empties19: v.empties, cash: v.cash, depositPart: v.deposit };
   if (f.kind === 'noqrSale') return { items: items.map(({ productId, qty }: Item) => ({ productId, qty })), empties19: v.empties, cash: v.cash, name: v.name, phone: v.phone };
-  if (f.kind === 'counterSale' || f.kind === 'bottleSale') return { items: items.map(({ productId, qty }: Item) => ({ productId, qty })), cash: v.cash, customerId: v.customerId };
+  if (f.kind === 'counterSale' || f.kind === 'bottleSale') {
+    const refill = f.kind === 'counterSale', walkIn = !v.customerId;
+    return { items: items.map(({ productId, qty }: Item) => ({ productId, qty })), cash: walkIn && refill ? v.bill : v.cash, customerId: v.customerId, ...(refill ? { bill: v.bill } : {}) };
+  }
   if (f.kind === 'branchPayment') return { amount: v.amount, customerId: v.customerId };
   if (f.kind === 'expense') return { amount: v.amount, category: v.category, note: v.note };
   if (f.kind === 'bank') return { amount: v.amount, reference: v.reference, customerId: v.customerId, category: v.category, note: v.note };
@@ -105,15 +108,25 @@ function Fields({ f, v, setV }: { f: Form; v: any; setV: (v: any) => void }) {
       {f.kind === 'noqrSale' && <TextInput label="Mobile" value={v.phone} onChange={(e) => setV({ ...v, phone: e.currentTarget.value })} />}
     </SimpleGrid>
   );
-  if (f.kind === 'counterSale' || f.kind === 'bottleSale') return (
-    <Stack>
-      <CustomerPicker value={v.customerId} onChange={(id) => setV({ ...v, customerId: id })} label="Customer (leave empty for a walk-in)" />
-      <SimpleGrid cols={{ base: 2, sm: 3 }}>
-        {(f.products ?? []).map((p: any) => <NumberInput key={p.productId} label={p.name} description={p.rate != null ? pkr(p.rate) + ' each' : undefined} min={0} allowDecimal={false} value={v.qty[p.productId] ?? 0} onChange={(x) => setV({ ...v, qty: { ...v.qty, [p.productId]: Number(x) || 0 } })} />)}
-        {n('Cash received (PKR)', 'cash')}
-      </SimpleGrid>
-    </Stack>
-  );
+  if (f.kind === 'counterSale' || f.kind === 'bottleSale') {
+    const listBill = (f.products ?? []).reduce((s: number, p: any) => s + (v.qty[p.productId] ?? 0) * (p.rate ?? 0), 0);
+    const openQty = v.qty.OPEN ?? 0, minBill = Math.max(1, listBill - 10), maxBill = listBill + 10;
+    const setQty = (id: string, qty: number) => {
+      const next = { ...v.qty, [id]: qty };
+      const bill = (f.products ?? []).reduce((s: number, p: any) => s + (next[p.productId] ?? 0) * (p.rate ?? 0), 0);
+      setV({ ...v, qty: next, bill });
+    };
+    return (
+      <Stack>
+        <CustomerPicker value={v.customerId} onChange={(id) => setV({ ...v, customerId: id })} label="Customer (leave empty for a walk-in)" />
+        <SimpleGrid cols={{ base: 2, sm: 3 }}>
+          {(f.products ?? []).map((p: any) => <NumberInput key={p.productId} label={p.name} description={p.rate != null ? pkr(p.rate) + ' each' : undefined} min={0} allowDecimal={false} value={v.qty[p.productId] ?? 0} onChange={(x) => setQty(p.productId, Number(x) || 0)} />)}
+          {n('Cash received (PKR)', 'cash')}
+          {f.kind === 'counterSale' && openQty > 0 && <NumberInput label="Charge (PKR)" description={`Calculated ${pkr(listBill)}. Open litres can be PKR 10 more or less, from ${pkr(minBill)} to ${pkr(maxBill)}.`} min={minBill} max={maxBill} allowDecimal={false} value={v.bill} onChange={(x) => setV({ ...v, bill: Number(x) || 0 })} />}
+        </SimpleGrid>
+      </Stack>
+    );
+  }
   if (f.kind === 'branchPayment') return <Stack><CustomerPicker value={v.customerId} onChange={(id) => setV({ ...v, customerId: id })} />{n('Cash received (PKR)', 'amount')}</Stack>;
   if (f.kind === 'expense') return <Stack>{n('Amount (PKR)', 'amount')}<Select label="Category" data={(f.categories ?? []).map((c: any) => ({ value: c.code, label: c.name }))} value={v.category} onChange={(c) => setV({ ...v, category: c })} /><TextInput label="Note" value={v.note} onChange={(e) => setV({ ...v, note: e.currentTarget.value })} /></Stack>;
   if (f.kind === 'bank') return (
