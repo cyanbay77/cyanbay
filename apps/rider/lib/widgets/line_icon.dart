@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Line icons in the prototype's style (24 × 24 drawing).
-enum LineIconKind { qr, pen, number, cash }
+enum LineIconKind { qr, pen, number, cash, search, list, calendar }
 
 class LineIcon extends StatelessWidget {
   final LineIconKind kind;
@@ -39,6 +39,19 @@ class _LinePainter extends CustomPainter {
       case LineIconKind.cash:
         canvas.drawRect(const Rect.fromLTWH(3, 6, 18, 12), p);
         canvas.drawCircle(const Offset(12, 12), 3, p);
+      case LineIconKind.search:
+        canvas.drawCircle(const Offset(11, 11), 7, p);
+        canvas.drawLine(const Offset(16, 16), const Offset(21, 21), p);
+      case LineIconKind.list:
+        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(4, 3, 16, 18), const Radius.circular(2)), p);
+        canvas.drawLine(const Offset(8, 8), const Offset(16, 8), p);
+        canvas.drawLine(const Offset(8, 12), const Offset(16, 12), p);
+        canvas.drawLine(const Offset(8, 16), const Offset(13, 16), p);
+      case LineIconKind.calendar:
+        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(3, 5, 18, 16), const Radius.circular(2)), p);
+        canvas.drawLine(const Offset(3, 10), const Offset(21, 10), p);
+        canvas.drawLine(const Offset(8, 3), const Offset(8, 7), p);
+        canvas.drawLine(const Offset(16, 3), const Offset(16, 7), p);
     }
   }
 

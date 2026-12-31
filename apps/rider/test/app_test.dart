@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cyanbay_rider/theme.dart';
+import 'package:cyanbay_rider/screens/home_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cyanbay_rider/data/providers.dart';
 import 'package:cyanbay_rider/format.dart';
 import 'package:cyanbay_rider/screens/login_screen.dart';
 import 'package:cyanbay_rider/widgets/counter.dart';
@@ -26,6 +30,24 @@ void main() {
     await tester.tap(find.byTooltip('Hide password'));
     await tester.pump();
     expect(hidden(), isTrue);
+  });
+
+  testWidgets('home: two quick actions in a row, Hand over cash below them over the full width, no Type number or New Actions', (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(overrides: [
+      routeProvider.overrideWith((ref) async => {'stops': []}),
+      summaryProvider.overrideWith((ref) async => {'cashWithMe': 0, 'deliveries': 0, 'bottles19Given': 0, 'empties19Back': 0}),
+    ], child: MaterialApp(theme: riderTheme(), home: const HomeScreen())));
+    await tester.pumpAndSettle();
+    for (final hidden in ['Type number', 'New Actions', 'Find customer', 'My cash', "Tomorrow's route"]) { expect(find.text(hidden), findsNothing); }
+    Rect box(String t) => tester.getRect(find.ancestor(of: find.text(t), matching: find.byType(OutlinedButton)));
+    final scan = box('Scan QR code'), noQr = box('No QR code'), cash = box('Hand over cash');
+    expect(scan.top, noQr.top);
+    expect(cash.top, greaterThanOrEqualTo(scan.bottom));
+    expect((cash.left, cash.right), (scan.left, noQr.right));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('bottle counter goes up and down, not below zero', (tester) async {
