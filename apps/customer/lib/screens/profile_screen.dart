@@ -12,18 +12,18 @@ import '../widgets/common.dart';
 import '../widgets/password_field.dart';
 import '../widgets/svg_icon.dart';
 import 'auth_screen.dart';
-import 'home_screen.dart';
 
 /// Opens the My QR code page (the QR holds the customer number, for the rider or branch to scan).
 void showQr(WidgetRef ref) => ref.read(qrOpenProvider.notifier).state = true;
 
-/// Asks to confirm, ends the session and goes back to the sign-in screen. Used by the Sign out action on Profile.
+/// Asks to confirm, ends the session and goes back to the sign-in screen. Used by Sign out in the header and on Profile.
 Future<void> signOut(BuildContext context, WidgetRef ref) async {
   if (!await confirm(context, 'Sign out?', 'You will need your password to sign in again.', ok: 'Sign out')) return;
   await Api.i.post('/auth/logout', {'refreshToken': Session.refreshToken}).catchError((_) => null);
   await Session.clear();
   ref.read(tabProvider.notifier).state = 0;
   ref.read(qrOpenProvider.notifier).state = false;
+  ref.read(offDayOpenProvider.notifier).state = false;
   if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const AuthScreen()), (_) => false);
 }
 
@@ -55,20 +55,26 @@ Future<void> reportPayment(BuildContext context) async {
   )));
 }
 
-/// Profile (Figma "Profile"): my details, home delivery prices, my account, upcoming off-day requests,
+/// Profile (Figma "Profile"): my details, home delivery prices, my account,
 /// then settings (change password, sign out).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
   /// My QR code, "I paid by JazzCash or bank" and Report a problem are hidden for now; true shows them again.
   static const _showHelp = false;
+
+  /// Booked off-day deliveries are only on their own page (OffDayScreen); true shows them here too.
+  static const _showOffDay = false;
+
+  /// "19L bottles on rent" is hidden for now (the number is on the Bottles page); true shows it again.
+  static const _showBottles = false;
   static const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final acc = ref.watch(accountProvider);
     final home = ref.watch(homeProvider).valueOrNull;
-    final bottles = ref.watch(bottlesProvider).valueOrNull;
+    final bottles = _showBottles ? ref.watch(bottlesProvider).valueOrNull : null;
     // always on the page, also when the profile cannot be loaded
     final signOutRow = _Action('Sign out', danger: true, onTap: () => signOut(context, ref));
     final name = (acc.valueOrNull?['name'] ?? (home?['customer'] as Map?)?['name'] ?? '') as String;
@@ -77,7 +83,7 @@ class ProfileScreen extends ConsumerWidget {
       child: DefaultTextStyle.merge(
         style: const TextStyle(fontFamily: 'Inter', height: 1.21),
         child: Column(children: [
-          AppHeader(name: name, onQr: () => showQr(ref), onOffDay: () => orderOffDay(context, ref)),
+          AppHeader(name: name, home: home),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async => refreshAll(ref),
@@ -119,7 +125,7 @@ class ProfileScreen extends ConsumerWidget {
                       if (bottles != null) _Kv('19L bottles on rent', '${bottles['bottles']}'),
                       if (p['DEP'] != null) _Kv('Bottle deposit', '${pkr(p['DEP'])} / bottle (refundable)'),
                     ]),
-                    if (offDay.isNotEmpty) ...[
+                    if (_showOffDay && offDay.isNotEmpty) ...[
                       gap,
                       _Section('My off-day delivery requests', [
                         for (final b in offDay) _OffDayLine(b),
