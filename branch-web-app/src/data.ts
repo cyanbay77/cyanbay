@@ -10,7 +10,7 @@ export interface HomeData {
 /** One entry with what it did to the rep's cash. `edit` is set while the rep may still correct it. */
 export interface Entry {
   id: string; ref: string; type: string; note: string | null; other: string; date: string; createdAt: string; amount: number | null; paid: number | null; move: number; balance: number; locked: boolean;
-  edit: { customer: string | null; items: { productId: string; qty: number }[] | null; cash: number; amount: number | null; category: string | null; note: string | null } | null;
+  edit: { customer: string | null; items: { productId: string; qty: number }[] | null; cash: number; bill?: number | null; amount: number | null; category: string | null; note: string | null } | null;
 }
 export interface Customer {
   id: string; number: string; name: string; idn: string | null; status: string; creditLimit: number; overpayLimit: number; waterBalance: number; bottles: number; depositDue: number;

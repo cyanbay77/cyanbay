@@ -15,12 +15,13 @@ import { NotifyService } from '../notify/notify.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { MoneyService } from '../money/money.service';
 import { noteCodes } from '../setup/products';
+import { applyAdjust, resolveBill } from '../branch/open-bill';
 
 type Tx = Transaction & { lines: { debit: number; credit: number; account: { code: string; name: string } }[] };
 type Item = { productId: string; qty: number; rate?: number; cost?: number };
 export type EditInput = {
   reason?: string; items?: Item[]; empties19?: number; cash?: number; depositPart?: number; customerId?: string | null;
-  amount?: number; category?: string; note?: string; reference?: string; tid?: string; qty?: number; name?: string; phone?: string;
+  amount?: number; bill?: number; category?: string; note?: string; reference?: string; tid?: string; qty?: number; name?: string; phone?: string;
   paidFrom?: string; dir?: 'in' | 'out'; lines?: LineInput[];
 };
 
@@ -110,7 +111,7 @@ export class RegisterEditService {
     const stockMoves = ['stockAdjust', 'stockPurchase', 'stockHandover', 'bottleSale'].includes(t.type) ? await this.prisma.stockMove.findMany({ where: { transactionId: id } }) : [];
     return {
       id: t.id, ref: t.ref, type: t.type, kind, date, createdAt: t.createdAt, by: t.createdBy, note: shown(t.note, t.type), blocked, customer,
-      cash: Math.abs(this.cashOf(t)) || (d?.cash ?? t.amount ?? 0), amount: t.amount, depositPart: d?.split?.deposit ?? 0,
+      cash: Math.abs(this.cashOf(t)) || (d?.cash ?? t.amount ?? 0), amount: t.amount, bill: d?.bill ?? t.amount ?? 0, depositPart: d?.split?.deposit ?? 0,
       items: (d?.items ?? []).filter((i: Item) => i.productId !== 'OFF'), empties19: d?.empties19 ?? 0,
       category: d?.category ?? null, reference: d?.reference ?? null, tid: d?.tid ?? handover?.tid ?? null, paidFrom: t.method === 'jazz' || t.method === 'bank' ? t.method : 'cash',
       dir: d?.dir ?? null, holder: d?.holder ?? null, name: d?.noqr?.name ?? null, phone: d?.noqr?.phone ?? null, walkIn: !!d?.walkIn,
@@ -302,12 +303,15 @@ export class RegisterEditService {
     const stored = Object.fromEntries(((d.items ?? []) as Item[]).map((i) => [i.productId, i.rate]));
     const live = { ...(await this.pricing.counterPrices(branchId, c?.id ?? null, date, db)), ...(await this.pricing.goodsPrices(branchId, c?.id ?? null, date, db)) };
     const items = [...qty].map(([productId, q]) => ({ productId, qty: q, rate: stored[productId] ?? live[productId], product: products.find((p) => p.id === productId)! }));
-    let bill = 0; const revenue: Record<string, number> = {};
+    let listBill = 0; const revenue: Record<string, number> = {};
     for (const i of items) {
       if (i.rate == null) throw new BadRequestException(`No counter price for ${i.product.name}.`);
       const amt = i.qty * i.rate, acc = i.product.revenueAccountCode || 'rev:bottles';
-      bill += amt; if (amt) revenue[acc] = (revenue[acc] ?? 0) + amt;
+      listBill += amt; if (amt) revenue[acc] = (revenue[acc] ?? 0) + amt;
     }
+    const openQty = qty.get('OPEN') ?? 0;
+    const bill = resolveBill(listBill, openQty, input.bill, d.bill);
+    applyAdjust(revenue, bill - listBill, items.find((i) => i.productId === 'OPEN')?.product.revenueAccountCode || 'rev:open');
     if (!bill) throw new BadRequestException('There is nothing to charge.');
     const cash = c ? this.int(input.cash ?? d.cash ?? 0, 'Cash') : bill;
     if (!c && input.cash != null && this.int(input.cash, 'Cash') !== bill) throw new BadRequestException(`Walk-in customers pay exactly PKR ${bill}.`);
@@ -325,7 +329,7 @@ export class RegisterEditService {
     if (c) await this.loyalty.earn(db, c.id, items, date, t.id);
     const billed = items.map(({ productId, qty: q, rate }) => ({ productId, qty: q, rate }));
     const note = type === 'counterSale' ? billed.map((b) => `${b.qty} × ${b.productId}`).join(', ') : items.map((i) => `${i.qty} × ${i.product.name}`).join(', ');
-    return { type, customerId: c?.id ?? null, amount: cash || bill, method: cash ? 'cash' : null, note, data: { items: billed, bill, cash: c ? cash : bill, split, walkIn: !c }, lines };
+    return { type, customerId: c?.id ?? null, amount: cash || bill, method: cash ? 'cash' : null, note, data: { items: billed, bill, listBill, adjust: bill - listBill, cash: c ? cash : bill, split, walkIn: !c }, lines };
   }
 
   private async cashExpense(db: Db, t: Tx, input: EditInput) {

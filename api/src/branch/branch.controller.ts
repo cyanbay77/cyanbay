@@ -8,7 +8,7 @@ import { PhotoUrlInterceptor } from '../photos/photo-url.interceptor';
 import { BranchService, LocationStatus } from './branch.service';
 
 class ItemDto { @IsString() productId: string; @IsInt() @Min(0) qty: number; }
-class SaleDto { @IsOptional() @IsString() customerId?: string; @IsArray() @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[]; @IsInt() @Min(0) cash: number; @IsOptional() @IsString() clientId?: string; }
+class SaleDto { @IsOptional() @IsString() customerId?: string; @IsArray() @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[]; @IsInt() @Min(0) cash: number; @IsOptional() @IsInt() @Min(0) bill?: number; @IsOptional() @IsString() clientId?: string; }
 class PaymentDto { @IsString() customerId: string; @IsInt() @Min(1) amount: number; @IsOptional() @IsString() clientId?: string; }
 class RentDto { @IsString() customerId: string; @IsInt() @Min(1) qty: number; @IsOptional() @IsInt() @Min(0) cash?: number; }
 class ReturnDto { @IsString() customerId: string; @IsInt() @Min(1) qty: number; @IsOptional() @IsInt() @Min(0) cash?: number; @IsOptional() @IsString() clientId?: string; }
@@ -17,6 +17,7 @@ class EditDto {
   @ValidateIf((d) => d.customerId != null) @IsString() customerId?: string | null; // null = walk-in
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ItemDto) items?: ItemDto[];
   @IsOptional() @IsInt() @Min(0) cash?: number;
+  @IsOptional() @IsInt() @Min(0) bill?: number;
   @IsOptional() @IsInt() @Min(1) amount?: number;
   @IsOptional() @IsString() category?: string;
   @IsOptional() @IsString() note?: string;

@@ -20,7 +20,7 @@ export interface Home {
 /** One entry with what it did to the rep's cash. `edit` is set while the rep may still correct it. */
 export interface Entry {
   id: string; ref: string; type: string; note: string | null; other: string; date: string; createdAt: string; amount: number | null; paid: number | null; move: number; balance: number; locked: boolean; edited: boolean;
-  edit: { customer: string | null; items: { productId: string; qty: number }[] | null; cash: number; amount: number | null; category: string | null; note: string | null } | null;
+  edit: { customer: string | null; items: { productId: string; qty: number }[] | null; cash: number; bill?: number | null; amount: number | null; category: string | null; note: string | null } | null;
 }
 
 /** Branch, cash, counter prices and stock. Everything on the home screen, used by most others too. */
