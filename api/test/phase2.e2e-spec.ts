@@ -109,6 +109,24 @@ describe('Phase 2: deliveries, bottles, deposits, handovers', () => {
     expect((await app.get(BottlesService).summary(id.cust)).due).toBe(0);
   });
 
+  it('rider cash: at most what is owed plus the extra allowed for the customer, as at the branch', async () => {
+    const c = (await http.post('/customers').set(auth(tok.owner)).send({ name: 'Cash Limit', phone: '03453334444', areaId: 'C', overpayLimit: 2000 }).expect(201)).body;
+    const seen = (await http.get('/customers/by-number/' + c.number).set(auth(tok.rider)).expect(200)).body;
+    expect(seen.overpayLimit).toBe(2000);
+    const stop = (await http.get('/rider/route').set(auth(tok.rider)).expect(200)).body.stops.find((x: any) => x.customer.id === c.id);
+    expect(stop.customer).toMatchObject({ overpayLimit: 2000, prices: { R19: 150, DEP: 1000 } });
+    // 2 × 19L = 300, one bottle more with him = 1,000 deposit, plus 2,000 extra
+    const visit = { clientId: 'ph-most', customerId: c.id, items: [{ productId: 'R19', qty: 2 }], empties19: 1 };
+    const no = await http.post('/deliveries').set(auth(tok.rider)).send({ ...visit, cash: 3301 }).expect(400);
+    expect(no.body.message).toContain('At most PKR 3,300 can be taken');
+    expect(await balance('ar:' + c.id)).toBe(0); // nothing was saved
+    const ok = await http.post('/deliveries').set(auth(tok.rider)).send({ ...visit, cash: 3300 }).expect(201);
+    expect(ok.body.split).toEqual({ water: 300, deposit: 1000, advance: 2000 });
+    // a resend of the accepted entry is still ignored; an advance does not lower the limit
+    expect((await http.post('/deliveries').set(auth(tok.rider)).send({ ...visit, cash: 3300 }).expect(201)).body.duplicate).toBe(true);
+    await http.post('/deliveries').set(auth(tok.rider)).send({ customerId: c.id, cash: 2001 }).expect(400);
+  });
+
   it('route now shows the stop as delivered', async () => {
     const r = await http.get('/rider/route').set(auth(tok.rider)).expect(200);
     expect(r.body.stops.find((x: any) => x.customer.id === id.cust).status).toBe('delivered');
