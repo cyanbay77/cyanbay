@@ -52,7 +52,7 @@ export function describe(t: Pick<Entry, 'type' | 'note'> & Partial<Pick<Entry, '
     case 'expense': return parts('Expense', category, note);
     case 'rental': return parts('Rental deposit', note);
     case 'bottlesBack': return parts('Bottles received back', note.match(/^\d+ × 19L/)?.[0]);
-    case 'refund': return 'Bottle deposit given back in cash';
+    case 'refund': return 'Cash given from wallet';
     case 'handover': return parts(note.replace(/ accepted$/, ''), `PKR ${fmt(t.amount)} cash`, t.move! < 0 ? 'sent' : 'received');
     default: return parts(typeLabel(t.type), note);
   }

@@ -44,6 +44,7 @@ class _StopScreenState extends State<StopScreen> {
   void initState() {
     super.initState();
     if (offDay != null) r19 = (offDay!['qty'] as num).toInt();
+    cash.addListener(() => setState(() {})); // the limit note follows the amount
     // fresh balances and prices (if there is signal)
     Api.i.get('/customers/by-number/${c['number']}').then((v) { if (mounted) setState(() => c = Map<String, dynamic>.from(v)); }).catchError((_) {});
   }
@@ -54,10 +55,26 @@ class _StopScreenState extends State<StopScreen> {
     return (r19 * p19 + r13 * p13 + (offDay != null ? r19 * off : 0)).round();
   }
 
+  // from the route until the fresh balances arrive (or when there is no signal)
+  num figure(String k) => (c[k] ?? widget.stop?[k] ?? 0) as num;
+  int get cashN => int.tryParse(cash.text.replaceAll(',', '').trim()) ?? 0;
+
+  /// Why this much cash cannot be taken, or null. The same rule as the branch and the server: what is owed with this
+  /// delivery (water and deposit) plus the extra allowed for the customer. Without the figures the server decides.
+  String? get overCash {
+    final extra = c['overpayLimit'] as num?, b = bill;
+    if (extra == null || b == null) return null;
+    final left = r19 > empties ? r19 - empties : 0; // bottles staying with the customer add to the deposit
+    final water = figure('waterBalance') + b, deposit = figure('depositDue') + left * ((prices['DEP'] ?? 0) as num);
+    final most = (water > 0 ? water : 0) + (deposit > 0 ? deposit : 0) + extra;
+    return cashN > most ? 'At most ${pkr(most)} can be taken: the total due plus ${pkr(extra)}.' : null;
+  }
+
   Future<void> save() async {
-    final cashN = int.tryParse(cash.text.replaceAll(',', '').trim()) ?? 0;
+    final cashN = this.cashN, over = overCash;
     if (r19 + r13 == 0 && empties == 0 && cashN == 0) { toast(context, 'Enter the bottles given, the empties back or the cash received.'); return; }
     if (deactivated && r19 + r13 > 0) { toast(context, 'Deactivated customer: only payments and bottle returns.'); return; }
+    if (over != null) { toast(context, over); return; }
     final parts = [if (r19 > 0) '$r19 × 19L', if (r13 > 0) '$r13 × 13L', if (empties > 0) '$empties empties back', if (cashN > 0) 'cash ${pkr(cashN)}'];
     final b = bill;
     final note = [
@@ -126,9 +143,7 @@ class _StopScreenState extends State<StopScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final b = bill;
-    // from the route until the fresh balances arrive (or when there is no signal)
-    num figure(String k) => (c[k] ?? widget.stop?[k] ?? 0) as num;
+    final b = bill, over = overCash;
     final water = figure('waterBalance'), deposit = figure('depositDue');
     Color dueColor(num v) => Color(v > 0 ? CB.redInk : CB.green);
     const gap = SizedBox(height: 12);
@@ -184,6 +199,7 @@ class _StopScreenState extends State<StopScreen> {
             const SizedBox(height: 10),
             const Text('Cash goes to the water bill first, then the deposit, then an advance.', style: TextStyle(color: Color(CB.muted), fontSize: 12)),
             CashField(controller: cash, onSubmitted: save),
+            if (over != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(over, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(CB.redInk)))),
           ]),
         ),
         gap,

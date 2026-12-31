@@ -5,10 +5,10 @@ import '../config.dart';
 import '../format.dart';
 import '../providers.dart';
 import '../widgets/app_header.dart';
-import 'profile_screen.dart';
-import 'home_screen.dart';
+import '../widgets/wallet_panel.dart';
 
-/// All (water bill and deposit in one table), Bottles, Points. Tables run oldest first, opening balance at the top.
+/// The full statement (water bill and deposit in one table), or the Bottles or Points history when opened from their
+/// tiles on Home. Tables run oldest first, opening balance at the top.
 /// Cash follows Figma "Statement – Cash - this month"; the other tabs follow the "improved" statement frames.
 class StatementScreen extends ConsumerStatefulWidget {
   const StatementScreen({super.key});
@@ -17,6 +17,9 @@ class StatementScreen extends ConsumerStatefulWidget {
 }
 
 class _StatementScreenState extends ConsumerState<StatementScreen> {
+  /// The All, Bottles and Points tabs are hidden for now (Home's tiles open the last two); true shows them again.
+  static const _showTabs = false;
+
   String period = 'month';
   String allPeriod = '7'; // All tab: last 7, 30 or 60 days
 
@@ -30,6 +33,23 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
   /// First day shown on the All tab: today minus 7, 30 or 60 days.
   String get allFrom => DateTime.parse(todayPk()).subtract(Duration(days: int.parse(allPeriod))).toIso8601String().substring(0, 10);
 
+  /// The number at the top of the Bottles and Points pages; null until it has loaded.
+  Widget? _countPanel(String kind, Map<String, dynamic>? home) {
+    if (kind == 'bottles') {
+      final now = ref.watch(bottlesProvider).valueOrNull?['bottles'] ?? home?['bottles'];
+      return now == null ? null : CountPanel(icon: 'bottle', label: '19L bottles with you', value: '$now', text: 'Cyan Bay 19L bottles at your place.');
+    }
+    final p = ref.watch(pointsProvider).valueOrNull;
+    if (p == null) return null;
+    return CountPanel(
+      icon: 'points',
+      label: 'Loyalty points free to use',
+      value: '${p['available']}',
+      text: 'Loyalty points expire 12 months after you earn them and can be used only in the Shop.',
+      warning: (p['expiringSoon'] ?? 0) > 0 ? '${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Shop before then.' : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Cash and Deposit are hidden for now (the All tab covers both); anything still asking for them gets All.
@@ -37,6 +57,9 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
     final kind = asked == 'cash' || asked == 'deposit' ? 'all' : asked;
     final home = ref.watch(homeProvider).valueOrNull;
     final name = home == null ? '' : (home['customer'] as Map)['name'] as String;
+    // The wallet shows the statement's own closing balance, so the two always agree. Until it loads, Home's figures
+    // stand in (not its totalToPay, which leaves out an advance or a refund instead of taking it off).
+    final now = kind != 'all' ? null : (ref.watch(combinedStatementProvider(allFrom)).valueOrNull?['closing'] as Map?) ?? home;
     final periods = _Periods(value: period, onChanged: (p) => setState(() => period = p));
     final allPeriods = _Periods(value: allPeriod, items: _Periods.days, onChanged: (p) => setState(() => allPeriod = p));
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -44,14 +67,25 @@ class _StatementScreenState extends ConsumerState<StatementScreen> {
       child: DefaultTextStyle.merge(
         style: const TextStyle(fontFamily: _inter, height: 1.21),
         child: Column(children: [
-          AppHeader(name: name, onQr: () => showQr(ref), onOffDay: () => orderOffDay(context, ref)),
+          AppHeader(
+            name: name,
+            home: home,
+            child: kind != 'all'
+                ? _countPanel(kind, home)
+                : now == null
+                    ? null
+                    : WalletPanel(limit: home?['creditLimit'] as num?, water: ((now['water'] as num?) ?? 0).toInt(), deposit: ((now['deposit'] as num?) ?? 0).toInt()),
+          ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async => refreshAll(ref),
-              child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
-                _Tabs(value: kind, onChanged: (k) => ref.read(statementKindProvider.notifier).state = k),
-                const SizedBox(height: 16),
-                if (kind == 'all') _All(from: allFrom, periods: allPeriods, home: home),
+              child: CustomScrollView(key: ValueKey(kind), physics: const AlwaysScrollableScrollPhysics(), slivers: [
+                if (_showTabs)
+                  SliverToBoxAdapter(
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          child: _Tabs(value: kind, onChanged: (k) => ref.read(statementKindProvider.notifier).state = k))),
+                if (kind == 'all') _All(from: allFrom, periods: allPeriods),
                 if (kind == 'bottles') _Bottles(from: from, periods: periods),
                 if (kind == 'points') _Points(from: from, periods: periods),
               ]),
@@ -211,7 +245,7 @@ class _Summary extends StatelessWidget {
       );
 }
 
-/// Section title, the period chips, then the table.
+/// Section title, the period chips, then the table (the Cash and Deposit tabs; the others use [_StickyHistory]).
 class _History extends StatelessWidget {
   final String title;
   final _Periods periods;
@@ -231,6 +265,75 @@ class _History extends StatelessWidget {
             const SizedBox(height: 10),
             Text(footnote!, style: const TextStyle(fontSize: 11, height: 1.5, color: Color(CB.muted))),
           ],
+        ]),
+      );
+}
+
+/// A history as slivers: the title, the period chips and the table's headings stay at the top while its lines scroll.
+/// Without [head] (still loading, or an error) [lines] is shown as it is, not in a card.
+class _StickyHistory extends StatelessWidget {
+  final String title;
+  final _Periods periods;
+  final List<Widget>? head; // column headings and opening balance
+  final List<Widget> lines;
+  final String? footnote;
+  const _StickyHistory({required this.title, required this.periods, required this.head, required this.lines, this.footnote});
+
+  /// On a shorter page (a phone on its side) nothing stays, so there is room left for the lines.
+  static const _minHeight = 300.0;
+
+  static Widget _column(List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+
+  @override
+  Widget build(BuildContext context) {
+    final top = Container(
+      color: const Color(CB.bg), // the lines pass behind it
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: _column([
+        Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(CB.ink))),
+        const SizedBox(height: 10),
+        periods,
+        const SizedBox(height: 10),
+        if (head != null) _CardPart(top: true, child: _column(head!)),
+      ]),
+    );
+    return SliverMainAxisGroup(slivers: [
+      SliverLayoutBuilder(builder: (context, box) => box.viewportMainAxisExtent < _minHeight ? SliverToBoxAdapter(child: top) : PinnedHeaderSliver(child: top)),
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        sliver: SliverToBoxAdapter(
+          child: _column([
+            if (head == null) ...lines else _CardPart(top: false, child: _column(lines)),
+            if (footnote != null) ...[
+              const SizedBox(height: 10),
+              Text(footnote!, style: const TextStyle(fontSize: 11, height: 1.5, color: Color(CB.muted))),
+            ],
+          ]),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// The upper or lower part of a [_Card] cut in two: together they look like one.
+class _CardPart extends StatelessWidget {
+  final bool top;
+  final Widget child;
+  const _CardPart({required this.top, required this.child});
+  static const _r = Radius.circular(16);
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: top ? const BorderRadius.vertical(top: _r) : const BorderRadius.vertical(bottom: _r),
+        child: Stack(children: [
+          ColoredBox(color: Colors.white, child: child),
+          // the border runs past the cut, where it is clipped off
+          Positioned(
+            left: 0,
+            right: 0,
+            top: top ? 0 : -20,
+            bottom: top ? -20 : 0,
+            child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(borderRadius: const BorderRadius.all(_r), border: Border.all(color: _border)))),
+          ),
         ]),
       );
 }
@@ -336,7 +439,7 @@ class _AllLine {
           'sale' => note.isNotEmpty ? 'Delivery · ${note.split(' · ').first}' : 'Delivery',
           'noqrAllocation' => 'Delivery',
           'counterSale' => note.isNotEmpty ? 'Branch refill · $note' : 'Branch refill',
-          'storeSale' => note.isNotEmpty ? note : 'Shop order',
+          'storeSale' => note.isNotEmpty ? note.replaceFirst('Store purchase', 'Shop purchase') : 'Shop order',
           _ => note.isNotEmpty ? note : 'Adjustment',
         };
         if (bottles != null && bottles != 0) notes.add(_bottlesText(bottles));
@@ -346,6 +449,7 @@ class _AllLine {
         'sale' || 'noqrAllocation' => 'Paid on delivery${how.isNotEmpty ? ' · $how' : ''}',
         'counterSale' => 'Paid at the branch${how.isNotEmpty ? ' · $how' : ''}',
         'payment' => 'Payment${how.isNotEmpty ? ' · $how' : ''}',
+        'refund' => 'Cash given${how.isNotEmpty ? ' · $how' : ''}',
         _ => water == null ? ((deposit ?? 0) <= 0 ? 'Paid to deposit' : 'Deposit refunded') : (note.isNotEmpty ? note : 'Payment'),
       };
     }
@@ -358,56 +462,34 @@ class _AllLine {
 class _All extends ConsumerWidget {
   final String? from;
   final _Periods periods;
-  final Map<String, dynamic>? home;
-  const _All({required this.from, required this.periods, required this.home});
+  const _All({required this.from, required this.periods});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // The card shows the statement's own closing balance, so the two always agree. Until it loads, Home's figures
-    // stand in (not its totalToPay, which leaves out an advance or a refund instead of taking it off).
     final statement = ref.watch(combinedStatementProvider(from));
-    final now = (statement.valueOrNull?['closing'] as Map?) ?? home;
-    final water = (now?['water'] as num?) ?? 0, deposit = (now?['deposit'] as num?) ?? 0, total = water + deposit;
-    final summary = _Summary(
-      label: 'Wallet Balance',
-      value: signedOwed(total),
-      color: total == 0 ? const Color(CB.teal) : owedColor(total),
-      extra: [
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(child: _Mini(water < 0 ? 'Water advance' : 'Water bill', signedOwed(water), color: owedColor(water))),
-          const SizedBox(width: 8),
-          Expanded(child: _Mini(deposit < 0 ? 'Deposit refund' : 'Deposit', signedOwed(deposit), color: owedColor(deposit))),
-        ]),
-      ],
-      text: 'Your payments clear the water bill first, then the deposit.',
-    );
-
-    final table = statement.when(
-          loading: _loading,
-          error: (e, _) => _error(e),
-          data: (s) {
-            // Oldest first, as the server sends it; opening and closing are the water bill and deposit together.
-            final lines = [for (final r in List<Map>.from(s['rows'])) _AllLine.fromServer(r)];
-            return _Card(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                _allHead,
-                _Balances('Opening balance', s['opening'] as Map),
-                for (final l in lines) _AllRow(l),
-                if (lines.isEmpty) const _Empty('Nothing in this period.'),
-                _Balances('Closing balance', s['closing'] as Map, closing: true),
-              ]),
-            );
-          },
+    _StickyHistory history(List<Widget>? head, List<Widget> lines) => _StickyHistory(
+          title: 'Full statement',
+          periods: periods,
+          head: head,
+          lines: lines,
+          footnote: 'Your payments clear the water bill first, then the deposit.',
         );
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      summary,
-      _History(
-        title: 'Full statement',
-        periods: periods,
-        table: table,
-      ),
-    ]);
+    return statement.when(
+      loading: () => history(null, [_loading()]),
+      error: (e, _) => history(null, [_error(e)]),
+      data: (s) {
+        // Oldest first, as the server sends it; opening and closing are the water bill and deposit together.
+        final lines = [for (final r in List<Map>.from(s['rows'])) _AllLine.fromServer(r)];
+        return history([
+          _allHead,
+          _Balances('Opening balance', s['opening'] as Map),
+        ], [
+          for (final l in lines) _AllRow(l),
+          if (lines.isEmpty) const _Empty('Nothing in this period.'),
+          _Balances('Closing balance', s['closing'] as Map, closing: true),
+        ]);
+      },
+    );
   }
 }
 
@@ -599,8 +681,8 @@ class _Bottles extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(bottlesProvider).when(
-        loading: _loading,
-        error: (e, _) => _error(e),
+        loading: () => SliverToBoxAdapter(child: _loading()),
+        error: (e, _) => SliverToBoxAdapter(child: _error(e)),
         data: (s) {
           final rows = List<Map>.from(s['rows'])
               .where((r) => r['kind'] != 'deposit-money' && (r['bottlesChange'] ?? 0) != 0 && (from == null || (r['date'] as String).compareTo(from!) >= 0))
@@ -608,35 +690,27 @@ class _Bottles extends ConsumerWidget {
           final now = s['bottles'] as num;
           // Before the oldest line shown (rows are newest first).
           final start = rows.isEmpty ? now : (rows.last['bottles'] as num) - (rows.last['bottlesChange'] as num);
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _Summary(
-              label: '19L bottles with you',
-              value: '$now',
-              color: const Color(CB.teal),
-              text: 'Cyan Bay 19L bottles at your place. Only visits that changed the count are listed — a full-for-empty swap is not.',
-            ),
-            _History(
-              title: 'Bottle history',
-              periods: periods,
-              footnote: '+ more bottles left with you (more full given than empties taken back, or rented).  − bottles returned.',
-              table: _Card(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const _Head([('Change', 56), ('With you', 64)]),
-                  _Band('At the start', '$start', top: true, strong: false),
-                  for (final r in rows.reversed) // oldest first
-                    _Row3(
-                      title: _names[r['kind']] ?? '${r['kind']}',
-                      sub: _sub(r['date'], r['ref']),
-                      change: '${(r['bottlesChange'] as num) > 0 ? '+' : '−'}${(r['bottlesChange'] as num).abs()}',
-                      changeColor: Color((r['bottlesChange'] as num) > 0 ? CB.red : CB.green),
-                      value: '${r['bottles']}',
-                    ),
-                  if (rows.isEmpty) const _Empty('No change in your bottles in this period.'),
-                  _Row3(title: 'Now', change: '', value: '$now', band: true),
-                ]),
-              ),
-            ),
-          ]);
+          return _StickyHistory(
+            title: 'Bottle history',
+            periods: periods,
+            footnote: 'Only visits that changed the count are listed — a full-for-empty swap is not.\n+ more bottles left with you (more full given than empties taken back, or rented).  − bottles returned.',
+            head: [
+              const _Head([('Change', 56), ('With you', 64)]),
+              _Band('At the start', '$start', top: true, strong: false),
+            ],
+            lines: [
+                for (final r in rows.reversed) // oldest first
+                  _Row3(
+                    title: _names[r['kind']] ?? '${r['kind']}',
+                    sub: _sub(r['date'], r['ref']),
+                    change: '${(r['bottlesChange'] as num) > 0 ? '+' : '−'}${(r['bottlesChange'] as num).abs()}',
+                    changeColor: Color((r['bottlesChange'] as num) > 0 ? CB.red : CB.green),
+                    value: '${r['bottles']}',
+                  ),
+                if (rows.isEmpty) const _Empty('No change in your bottles in this period.'),
+                _Row3(title: 'Now', change: '', value: '$now', band: true),
+            ],
+          );
         },
       );
 }
@@ -788,8 +862,7 @@ class _DepositRow extends StatelessWidget {
 
 class _Mini extends StatelessWidget {
   final String label, value;
-  final Color color;
-  const _Mini(this.label, this.value, {this.color = const Color(CB.ink)});
+  const _Mini(this.label, this.value);
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -797,7 +870,7 @@ class _Mini extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(CB.muted))),
           const SizedBox(height: 2),
-          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
+          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(CB.ink))),
         ]),
       );
 }
@@ -808,50 +881,30 @@ class _Points extends ConsumerWidget {
   final String? from;
   final _Periods periods;
   const _Points({required this.from, required this.periods});
-  static const _names = {'earn': 'Earned', 'hold': 'Held for a store order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the store', 'expire': 'Expired', 'adjust': 'Adjustment'};
+  static const _names = {'earn': 'Earned', 'hold': 'Held for a shop order', 'release': 'Back from a cancelled order', 'redeem': 'Used in the shop', 'expire': 'Expired', 'adjust': 'Adjustment'};
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref.watch(pointsProvider).when(
-        loading: _loading,
-        error: (e, _) => _error(e),
+        loading: () => SliverToBoxAdapter(child: _loading()),
+        error: (e, _) => SliverToBoxAdapter(child: _error(e)),
         data: (p) {
           final lines = List<Map>.from(p['lines']).where((l) => from == null || (l['date'] as String).compareTo(from!) >= 0).toList();
           final available = p['available'] as num;
           final closing = lines.isEmpty ? available : lines.first['balance'] as num;
           final opening = lines.isEmpty ? available : (lines.last['balance'] as num) - (lines.last['pts'] as num);
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _Summary(
-              label: 'Points free to use',
-              value: '$available',
-              color: const Color(CB.teal),
-              text: 'Points expire 12 months after you earn them and can be used only in the Store.',
-              extra: [
-                if ((p['expiringSoon'] ?? 0) > 0) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(10)),
-                    child: Text('${p['expiringSoon']} points expire on ${dateLabel(p['expiringOn'])} — use them in the Store before then.',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF7A3E06))),
-                  ),
-                ],
-              ],
-            ),
-            _History(
-              title: 'Points history',
-              periods: periods,
-              table: _Card(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const _Head([('Points', 44), ('Bal.', 40)], leftWidth: 48, leftLabel: 'Date'),
-                  _Band('Opening balance', '$opening', top: true, strong: false),
-                  for (final l in lines.reversed) _PointsRow(l, _names), // oldest first
-                  if (lines.isEmpty) const _Empty('No points in this period.'),
-                  _Band('Closing balance', '$closing', thickTop: true),
-                ]),
-              ),
-            ),
-          ]);
+          return _StickyHistory(
+            title: 'Loyalty points history',
+            periods: periods,
+            head: [
+              const _Head([('Points', 44), ('Bal.', 40)], leftWidth: 48, leftLabel: 'Date'),
+              _Band('Opening balance', '$opening', top: true, strong: false),
+            ],
+            lines: [
+                for (final l in lines.reversed) _PointsRow(l, _names), // oldest first
+                if (lines.isEmpty) const _Empty('No points in this period.'),
+                _Band('Closing balance', '$closing', thickTop: true),
+            ],
+          );
         },
       );
 }

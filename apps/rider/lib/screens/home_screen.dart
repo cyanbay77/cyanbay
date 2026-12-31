@@ -11,15 +11,24 @@ import '../location.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/line_icon.dart';
+import 'find_customer_screen.dart';
 import 'handover_screen.dart';
 import 'login_screen.dart';
+import 'my_cash_screen.dart';
 import 'noqr_screen.dart';
 import 'scan_screen.dart';
 import 'stop_screen.dart';
+import 'tomorrow_screen.dart';
 
 /// Today: cash with me, entries waiting to send, and the route (pending first, then delivered).
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
+
+  /// Opening a customer by typing the number is hidden for now; true shows the tile again.
+  static const _showTypeNumber = false;
+
+  /// Find customer, My cash and Tomorrow's route are hidden for now; true shows them again.
+  static const _showNewActions = false;
 
   Future<void> _openCustomer(BuildContext context, WidgetRef ref, String number) async {
     try {
@@ -106,9 +115,7 @@ class HomeScreen extends ConsumerWidget {
                   );
                 },
               ),
-              const Text('Quick actions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              gap,
-              _TileRow(
+              _Tiles(perRow: _showTypeNumber ? 3 : 2, [
                 _ActionTile(icon: LineIconKind.qr, label: 'Scan QR code', hint: 'Open the customer', color: const Color(CB.teal), background: const Color(0xFFE3F3F5), onTap: () async {
                   final n = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanScreen()));
                   if (n != null && context.mounted) _openCustomer(context, ref, n);
@@ -117,18 +124,31 @@ class HomeScreen extends ConsumerWidget {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => const NoQrScreen()));
                   ref.invalidate(summaryProvider);
                 }),
-              ),
-              const SizedBox(height: 10),
-              _TileRow(
-                _ActionTile(icon: LineIconKind.number, label: 'Type number', hint: 'Customer number, CB-…', color: const Color(0xFF5B3FC4), background: const Color(0xFFEFEDFF), onTap: () async {
+                if (_showTypeNumber) _ActionTile(icon: LineIconKind.number, label: 'Type number', hint: 'Customer number, CB-…', color: const Color(0xFF5B3FC4), background: const Color(0xFFEFEDFF), onTap: () async {
                   final n = await _askNumber(context);
                   if (n != null && context.mounted) _openCustomer(context, ref, n);
                 }),
-                _ActionTile(icon: LineIconKind.cash, label: 'Hand over cash', hint: 'To the admin or owner', color: const Color(CB.green), background: const Color(0xFFE8F6EC), onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const HandoverScreen()));
-                  ref.invalidate(summaryProvider);
-                }),
-              ),
+              ]),
+              const SizedBox(height: 10),
+              _ActionTile(wide: true, icon: LineIconKind.cash, label: 'Hand over cash', hint: 'To the admin or owner', color: const Color(CB.green), background: const Color(0xFFE8F6EC), onTap: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => const HandoverScreen()));
+                ref.invalidate(summaryProvider);
+              }),
+              if (_showNewActions) ...[
+                const SizedBox(height: 16),
+                const Text('New Actions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                _Tiles(perRow: 3, [
+                  _ActionTile(icon: LineIconKind.search, label: 'Find customer', hint: 'Name or mobile', color: const Color(0xFF1D5F99), background: const Color(0xFFDCEFFB), onTap: () async {
+                    final n = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const FindCustomerScreen()));
+                    if (n != null && context.mounted) _openCustomer(context, ref, n);
+                  }),
+                  _ActionTile(icon: LineIconKind.list, label: 'My cash', hint: 'Taken and given', color: const Color(0xFF5B3FC4), background: const Color(0xFFEFEDFF),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyCashScreen()))),
+                  _ActionTile(icon: LineIconKind.calendar, label: "Tomorrow's route", hint: 'Plan your load', color: const Color(0xFFA3246B), background: const Color(0xFFFCE8F3),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TomorrowScreen()))),
+                ]),
+              ],
               const SizedBox(height: 16),
               route.when(
                 data: (r) {
@@ -269,46 +289,68 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// Two quick actions side by side, equally tall.
-class _TileRow extends StatelessWidget {
-  final Widget left, right;
-  const _TileRow(this.left, this.right);
+/// The quick actions, [perRow] side by side and equally tall.
+class _Tiles extends StatelessWidget {
+  final List<Widget> tiles;
+  final int perRow;
+  const _Tiles(this.tiles, {required this.perRow});
   @override
-  Widget build(BuildContext context) => IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 10), Expanded(child: right)]),
-      );
+  Widget build(BuildContext context) => Column(children: [
+        for (var i = 0; i < tiles.length; i += perRow) ...[
+          if (i > 0) const SizedBox(height: 10),
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (var k = i; k < i + perRow; k++) ...[if (k > i) const SizedBox(width: 10), Expanded(child: k < tiles.length ? tiles[k] : const SizedBox())],
+            ]),
+          ),
+        ],
+      ]);
 }
 
 /// A quick action, as on the Branch app's home: icon on a coloured square, a label and a short hint.
+/// [wide] is a bar over the full width: the icon on the left, the text beside it.
 class _ActionTile extends StatelessWidget {
   final LineIconKind icon;
   final String label, hint;
   final Color color, background;
   final VoidCallback onTap;
-  const _ActionTile({required this.icon, required this.label, required this.hint, required this.color, required this.background, required this.onTap});
+  final bool wide;
+  const _ActionTile({required this.icon, required this.label, required this.hint, required this.color, required this.background, required this.onTap, this.wide = false});
   @override
-  Widget build(BuildContext context) => OutlinedButton(
+  Widget build(BuildContext context) {
+    final square = Container(
+      width: 42,
+      height: 42,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+      child: LineIcon(icon, size: 22, color: color),
+    );
+    final small = Text(hint, textAlign: wide ? TextAlign.start : TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400, height: 1.2, color: Color(CB.muted)));
+    return OutlinedButton(
         onPressed: onTap,
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 116),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          minimumSize: Size(48, wide ? 64 : 116),
+          padding: wide ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10) : const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
           foregroundColor: const Color(CB.ink),
-          textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, height: 1.2),
+          textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600, height: 1.2),
         ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 42,
-            height: 42,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
-            child: LineIcon(icon, size: 22, color: color),
-          ),
-          const SizedBox(height: 6),
-          Text(label, textAlign: TextAlign.center),
-          const SizedBox(height: 4),
-          Text(hint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400, height: 1.2, color: Color(CB.muted))),
-        ]),
+        child: wide
+            ? Row(children: [
+                square,
+                const SizedBox(width: 12),
+                Expanded(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label), const SizedBox(height: 4), small])),
+                const Icon(Icons.chevron_right, size: 24, color: Color(CB.muted)),
+              ])
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                square,
+                const SizedBox(height: 6),
+                // side by side there is little room: larger text would split the words
+                MediaQuery.withClampedTextScaling(maxScaleFactor: 1, child: Text(label, textAlign: TextAlign.center)),
+                const SizedBox(height: 4),
+                small,
+              ]),
       );
+  }
 }
 
 class _InfoCard extends StatelessWidget {

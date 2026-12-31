@@ -32,6 +32,7 @@ class _CustomerAppState extends ConsumerState<CustomerApp> {
       if (!mounted) return;
       ref.read(tabProvider.notifier).state = 0;
       ref.read(qrOpenProvider.notifier).state = false;
+      ref.read(offDayOpenProvider.notifier).state = false;
       _nav.currentState?.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const AuthScreen(notice: 'Your session has ended. Please sign in again.')), (_) => false);
     };
   }

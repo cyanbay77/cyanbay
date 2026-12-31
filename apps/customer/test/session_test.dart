@@ -113,9 +113,9 @@ void main() {
       ],
       child: const MaterialApp(home: Scaffold(body: ProfileScreen())),
     ));
-    expect(find.text('Sign out'), findsOneWidget); // while loading
+    expect(find.text('Sign out'), findsNWidgets(2)); // in the header and in Settings, while loading
     await tester.pumpAndSettle();
-    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.text('Sign out'), findsNWidgets(2));
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(tries, 2);
