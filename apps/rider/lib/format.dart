@@ -20,3 +20,9 @@ String timePk(String? iso) {
 
 /// Today in Pakistan, e.g. "Tue 29 Dec".
 String todayLabelPk() => DateFormat('EEE d MMM').format(DateTime.now().toUtc().add(const Duration(hours: 5)));
+
+/// Today in Pakistan plus [add] days, as the server writes dates: "2026-12-29".
+String dayPk([int add = 0]) => DateFormat('yyyy-MM-dd').format(DateTime.now().toUtc().add(Duration(hours: 5, days: add)));
+
+/// "2026-12-29" as "Tue 29 Dec".
+String dayLabel(String date) => DateFormat('EEE d MMM').format(DateTime.parse(date));

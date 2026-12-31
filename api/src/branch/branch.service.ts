@@ -94,11 +94,6 @@ export class BranchService {
     return c;
   }
 
-  private checkMost(c: Customer, cash: number, due: number, deposit = 0) {
-    const most = Math.max(0, due) + Math.max(0, deposit) + c.overpayLimit;
-    if (cash > most) throw new BadRequestException(`At most ${money(most)} can be taken: ${deposit > 0 ? 'the water bill and bottle deposit' : 'the bill'} plus ${money(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer's advance.`);
-  }
-
   /** The owner sees refused sales in the audit trail; a customer over his limit is told once a day. */
   private async recordBlocked(actor: Actor, c: Customer, why: 'credit' | 'deactivated') {
     const since = new Date(todayPk() + 'T00:00:00+05:00'), target = `${c.number} · ${c.name} · ${c.phone}`;
@@ -162,7 +157,7 @@ export class BranchService {
     } else {
       const owed = await this.balance(db, 'ar:' + c.id), block = this.blockOf(c, owed);
       if (block) throw new SaleBlocked(c, block.why as 'credit' | 'deactivated', block.message);
-      this.checkMost(c, d.cash, owed + bill);
+      DeliveriesService.checkMost(c, d.cash, owed + bill);
       lines = [{ account: 'ar:' + c.id, debit: bill }, ...credits];
       if (d.cash) { split = DeliveriesService.split(d.cash, owed + bill, (await this.bottles.summary(c.id, db)).due); lines.push(...this.cashLines(actor, c, d.cash, split)); }
     }
@@ -208,7 +203,7 @@ export class BranchService {
     if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Enter the cash received in whole rupees.');
     const c = await this.customer(db, customerId), owed = await this.balance(db, 'ar:' + c.id);
     const { due } = await this.bottles.summary(c.id, db);
-    this.checkMost(c, amount, owed, due);
+    DeliveriesService.checkMost(c, amount, owed, due);
     const split = DeliveriesService.split(amount, owed, due);
     return { c, split, lines: this.cashLines(actor, c, amount, split), data: { split, channel: 'branch' }, note: 'Cash at the branch' };
   }
