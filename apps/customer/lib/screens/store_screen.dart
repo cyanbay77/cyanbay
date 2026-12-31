@@ -8,8 +8,6 @@ import '../providers.dart';
 import '../widgets/app_header.dart';
 import '../widgets/common.dart';
 import '../widgets/svg_icon.dart';
-import 'profile_screen.dart';
-import 'home_screen.dart';
 
 /// Shop: two tabs that are always shown. Shop lists the items (points or cash); My orders lists the orders waiting
 /// for delivery, then the delivered and cancelled ones. Nothing is charged until delivery; an order can be cancelled within 5 days.
@@ -93,7 +91,7 @@ class StoreScreen extends ConsumerWidget {
       child: DefaultTextStyle.merge(
         style: const TextStyle(fontFamily: 'Inter', height: 1.21),
         child: Column(children: [
-          AppHeader(name: name, onQr: () => showQr(ref), onOffDay: () => orderOffDay(context, ref)),
+          AppHeader(name: name, home: home),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {

@@ -8,8 +8,6 @@ import '../format.dart';
 import '../providers.dart';
 import '../widgets/app_header.dart';
 import '../widgets/common.dart';
-import 'profile_screen.dart';
-import 'home_screen.dart';
 
 /// Label, text colour and row tint for each kind of alert (Figma "Alerts" legend).
 const _kinds = <String, (String, Color, Color)>{
@@ -20,7 +18,7 @@ const _kinds = <String, (String, Color, Color)>{
   'alert': ('Alert', Color(CB.red), Color(0xFFFDECEC)),
   'adjust': ('Adjustment', Color(0xFF0E4F59), Color(0xFFE3F3F5)),
   'store': ('Shop', Color(CB.teal), Color(0xFFE3F3F5)),
-  'points': ('Points', Color(CB.teal), Color(0xFFE3F3F5)),
+  'points': ('Loyalty points', Color(CB.teal), Color(0xFFE3F3F5)),
 };
 const _other = ('Update', Color(CB.muted), Color(0xFFF6FAFB));
 
@@ -39,7 +37,7 @@ class AlertsScreen extends ConsumerWidget {
       child: DefaultTextStyle.merge(
         style: const TextStyle(fontFamily: 'Inter', height: 1.21),
         child: Column(children: [
-          AppHeader(name: name, onQr: () => showQr(ref), onOffDay: () => orderOffDay(context, ref)),
+          AppHeader(name: name, home: home),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {

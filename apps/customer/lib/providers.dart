@@ -25,6 +25,9 @@ final shopTabProvider = StateProvider.autoDispose<String>((ref) => 'shop');
 /// The My QR code page is open (over whichever tab is selected; choosing a tab closes it).
 final qrOpenProvider = StateProvider<bool>((ref) => false);
 
+/// The Off-day deliveries page is open (over Home; choosing a tab closes it).
+final offDayOpenProvider = StateProvider<bool>((ref) => false);
+
 void refreshAll(WidgetRef ref) {
   ref.invalidate(homeProvider);
   ref.invalidate(combinedStatementProvider);

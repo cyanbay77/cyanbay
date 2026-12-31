@@ -11,6 +11,13 @@ class CB {
   static const purple = 0xFF5B3FD1;
   static const amber = 0xFFB45309;
   static const bg = 0xFFF4F8F9;
+  // The dark header, the same as the branch app's header
+  static const headerPanel = 0xFF1C3E49;
+  static const headerMuted = 0xFFA9C3CA;
+  static const headerLine = 0xFF5B7C86;
+  static const headerRed = 0xFFFFB4AB; // owed, readable on the dark panel
+  static const headerGreen = 0xFF9FE0B4; // advance or refund
+  static const headerAmber = 0xFFF5C27A; // needs attention
   static const splashTop = 0xFF0B5F66;
   static const splashBottom = 0xFF279A97;
 }
