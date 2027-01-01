@@ -17,12 +17,12 @@ const _kinds = <String, (String, Color, Color)>{
   'rental': ('Rental', Color(CB.amber), Color(0xFFFFF4E5)),
   'alert': ('Alert', Color(CB.red), Color(0xFFFDECEC)),
   'adjust': ('Adjustment', Color(0xFF0E4F59), Color(0xFFE3F3F5)),
-  'store': ('Shop', Color(CB.teal), Color(0xFFE3F3F5)),
+  'store': ('Store', Color(CB.teal), Color(0xFFE3F3F5)),
   'points': ('Loyalty points', Color(CB.teal), Color(0xFFE3F3F5)),
 };
 const _other = ('Update', Color(CB.muted), Color(0xFFF6FAFB));
 
-/// The Figma legend always shows these six; Shop and Points are added when such alerts are in the list.
+/// The Figma legend always shows these six; Store and Points are added when such alerts are in the list.
 const _legend = ['delivery', 'offday', 'payment', 'rental', 'alert', 'adjust'];
 
 class AlertsScreen extends ConsumerWidget {

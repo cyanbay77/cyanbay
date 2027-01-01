@@ -67,7 +67,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(overrides: [
       homeProvider.overrideWith((ref) async => {
             'customer': {'name': 'Ali', 'status': 'ACTIVE'}, 'water': 1200, 'deposit': 0, 'totalToPay': 1200, 'creditLimit': 5000,
-            'banners': [{'title': 'Shop now', 'text': 'Bottles', 'button': 'store'}], 'offDay': [], 'deliveryDays': [1, 4], 'nextDelivery': null, 'blocked': null,
+            'banners': [{'title': 'Visit Store', 'text': 'Bottles', 'button': 'store'}], 'offDay': [], 'deliveryDays': [1, 4], 'nextDelivery': null, 'blocked': null,
           }),
       combinedStatementProvider.overrideWith((ref, from) async => {'closing': {'water': 0, 'deposit': 0, 'total': 0}, 'rows': []}),
       accountProvider.overrideWith((ref) async => {'prices': {'R19': 100, 'OFF': 50}}),
@@ -94,7 +94,7 @@ void main() {
     for (final hidden in ['Statement', 'Notifications', 'Payment']) { expect(find.text(hidden), findsNothing, reason: hidden); }
 
     final state = ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
-    for (final (label, tab, kind) in [('Shop', 2, 'all'), ('Profile', 4, 'all'), ('Bottles', 1, 'bottles'), ('Loyalty points', 1, 'points')]) {
+    for (final (label, tab, kind) in [('Store', 2, 'all'), ('Profile', 4, 'all'), ('Bottles', 1, 'bottles'), ('Loyalty points', 1, 'points')]) {
       state.read(tabProvider.notifier).state = 0;
       await tester.tap(find.text(label));
       await tester.pump();
@@ -496,7 +496,7 @@ void main() {
     expect(find.text('Wallet balance'), findsNothing);
     state.read(statementKindProvider.notifier).state = 'points';
     await tester.pumpAndSettle();
-    for (final t in ['Loyalty points free to use', '140', '30 points expire on 15 Jan 2027 — use them in the Shop before then.']) { expect(inHeader(t), findsOneWidget); }
+    for (final t in ['Loyalty points free to use', '140', '30 points expire on 15 Jan 2027 — use them in the Store before then.']) { expect(inHeader(t), findsOneWidget); }
     expect(find.text('Loyalty points history'), findsOneWidget);
   });
 
@@ -529,7 +529,7 @@ void main() {
     expect(find.text('Alerts'), findsNothing);
   });
 
-  testWidgets('tab bar: Shop and Profile open from the tiles; Profile is in the bar only when Home has no tiles', (tester) async {
+  testWidgets('tab bar: Store and Profile open from the tiles; Profile is in the bar only when Home has no tiles', (tester) async {
     tester.view.physicalSize = const Size(600, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -549,7 +549,7 @@ void main() {
     }
 
     final state = await open('ACTIVE');
-    for (final (label, tab) in [('Shop', 2), ('Profile', 4)]) {
+    for (final (label, tab) in [('Store', 2), ('Profile', 4)]) {
       expect(find.text(label), findsOneWidget); // the tile
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
@@ -578,7 +578,7 @@ void main() {
     }
     for (final status in ['PENDING', null]) {
       final state = await open(status);
-      expect(find.text('Shop'), findsNothing);
+      expect(find.text('Store'), findsNothing);
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
       expect(state.read(tabProvider), 4);
@@ -660,7 +660,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: BannerCarousel(banners: banners, onButton: (b) => pressed = b))));
     expect(find.text('Free bottle'), findsOneWidget);
     expect(find.text('OFFER'), findsOneWidget);
-    await tester.tap(find.text('Shop now'));
+    await tester.tap(find.text('Visit Store'));
     expect(pressed, 'store');
     expect(find.bySemanticsLabel('Show message 2 of 2'), findsOneWidget);
     await tester.pumpWidget(const SizedBox()); // dispose the timer

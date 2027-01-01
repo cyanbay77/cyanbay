@@ -35,7 +35,7 @@ export class LoyaltyService implements OnModuleInit, OnModuleDestroy {
     for (const customerId of [...new Set(due.map((d) => d.customerId))]) {
       const w = await this.walk(customerId, asOf);
       await this.prisma.$transaction(async (db) => {
-        if (w.expiringSoon > 0) { await this.notify.notify(customerId, 'points', `${w.expiringSoon} loyalty points expire on ${new Date(w.expiringOn + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}. Use them in the Shop before then.`, db); sent++; }
+        if (w.expiringSoon > 0) { await this.notify.notify(customerId, 'points', `${w.expiringSoon} loyalty points expire on ${new Date(w.expiringOn + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}. Use them in the Store before then.`, db); sent++; }
         await db.pointsEntry.updateMany({ where: { id: { in: due.filter((d) => d.customerId === customerId).map((d) => d.id) } }, data: { expiryNotifiedAt: new Date() } });
       });
     }

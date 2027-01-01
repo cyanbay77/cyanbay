@@ -141,7 +141,7 @@ class _Banner extends StatelessWidget {
                   onTap: () => onButton(button),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Text(button == 'store' ? 'Shop now' : 'See my prices', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 12, color: look.from)),
+                    child: Text(button == 'store' ? 'Visit Store' : 'See my prices', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 12, color: look.from)),
                   ),
                 ),
               ),

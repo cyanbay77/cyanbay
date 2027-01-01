@@ -160,7 +160,7 @@ class _QuickActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final tiles = [
       if (_showStatementAlertsPayment) _ActionTile('statement', 'Statement', 'Bills and payments', const Color(0xFFDCEFFB), const Color(0xFF1D5F99), () => onStatement('all')),
-      _ActionTile('shop', 'Shop', 'Pay cash or points', const Color(0xFFE3F3F5), const Color(CB.teal), () => onTab(2)),
+      _ActionTile('shop', 'Store', 'Pay cash or points', const Color(0xFFE3F3F5), const Color(CB.teal), () => onTab(2)),
       if (_showStatementAlertsPayment) _ActionTile('alerts', 'Notifications', 'Your messages', const Color(0xFFFDECEC), const Color(CB.red), () => onTab(3)),
       _ActionTile('profile', 'Profile', 'Your account', const Color(0xFFE8F6EC), const Color(CB.green), () => onTab(4)),
       _ActionTile('bottle', 'Bottles', '19L with you', const Color(0xFFFFF1DC), const Color(CB.amber), () => onStatement('bottles')),

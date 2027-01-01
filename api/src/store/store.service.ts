@@ -58,7 +58,7 @@ export class StoreService {
     const c = await this.prisma.customer.findUniqueOrThrow({ where: { id: actor.id } });
     if (c.status !== 'ACTIVE') throw new BadRequestException('Your account is not active.');
     const it = await this.prisma.storeItem.findUnique({ where: { id: itemId } });
-    if (!it || !it.active) throw new BadRequestException('This item is not in the shop any more.');
+    if (!it || !it.active) throw new BadRequestException('This item is not in the store any more.');
     if (pay === 'points' && it.pay === 'cash') throw new BadRequestException(it.name + ' can only be bought with cash.');
     if (pay === 'cash' && it.pay === 'points') throw new BadRequestException(it.name + ' can only be bought with points.');
     if (pay === 'cash' && (await this.ledger.balance('ar:' + c.id)) >= c.creditLimit) throw new BadRequestException('Your balance has reached your credit limit. Pay first, or use points.');
@@ -66,7 +66,7 @@ export class StoreService {
     return this.prisma.$transaction(async (db) => {
       const o = await db.storeOrder.create({ data: { customerId: c.id, itemId: it.id, itemName: it.name, pay, cash: pay === 'cash' ? it.cashPrice : 0, points: pay === 'points' ? it.points : 0 } });
       if (pay === 'points') await db.pointsEntry.create({ data: { customerId: c.id, kind: 'hold', pts: -it.points, date: toDbDate(todayPk()), orderId: o.id, note: `Held for ${o.ref} · ${it.name}` } });
-      await this.notify.notify(c.id, 'store', `Shop order ${o.ref}: ${it.name} · ${pay === 'points' ? it.points + ' points' : 'PKR ' + it.cashPrice} · you can cancel until ${addDays(todayPk(), CANCEL_DAYS)}`, db);
+      await this.notify.notify(c.id, 'store', `Store order ${o.ref}: ${it.name} · ${pay === 'points' ? it.points + ' points' : 'PKR ' + it.cashPrice} · you can cancel until ${addDays(todayPk(), CANCEL_DAYS)}`, db);
       return this.view(o);
     });
   }
@@ -91,7 +91,7 @@ export class StoreService {
     return this.prisma.$transaction(async (db) => {
       const u = await db.storeOrder.update({ where: { id }, data: { status: 'CANCELLED', settledAt: new Date(), settledBy: actor.kind === 'customer' ? 'customer' : actor.name, cancelReason: why || null } });
       if (o.pay === 'points') await db.pointsEntry.create({ data: { customerId: o.customerId, kind: 'release', pts: o.points, date: toDbDate(todayPk()), orderId: o.id, note: `Released: ${o.ref} cancelled` } });
-      await this.notify.notify(o.customerId, 'store', `Shop order ${o.ref} cancelled${actor.kind === 'customer' ? ' by you' : ' by Cyan Bay' + (why ? ': ' + why : '')}.${o.pay === 'points' ? ` ${o.points} points are back.` : ''}`, db);
+      await this.notify.notify(o.customerId, 'store', `Store order ${o.ref} cancelled${actor.kind === 'customer' ? ' by you' : ' by Cyan Bay' + (why ? ': ' + why : '')}.${o.pay === 'points' ? ` ${o.points} points are back.` : ''}`, db);
       if (actor.kind === 'staff') await this.audit.log(actor, 'Store order cancelled', `${o.ref} · ${o.itemName}`, why, {}, db);
       return this.view(u);
     });
@@ -104,13 +104,13 @@ export class StoreService {
     return this.prisma.$transaction(async (db) => {
       let txId: string | null = null;
       if (o.pay === 'cash' && o.cash > 0) {
-        const { tx } = await this.posting.postWith(db, actor, { type: 'storeSale', postingDate: todayPk(), customerId: o.customerId, amount: o.cash, note: `Shop purchase · ${o.ref} · ${o.itemName} × 1`, data: { order: o.ref },
+        const { tx } = await this.posting.postWith(db, actor, { type: 'storeSale', postingDate: todayPk(), customerId: o.customerId, amount: o.cash, note: `Store purchase · ${o.ref} · ${o.itemName} × 1`, data: { order: o.ref },
           lines: [{ account: 'ar:' + o.customerId, debit: o.cash }, { account: 'rev:store', credit: o.cash }] });
         txId = tx.id;
       }
-      if (o.pay === 'points') await db.pointsEntry.updateMany({ where: { orderId: o.id, kind: 'hold' }, data: { kind: 'redeem', note: `Redeemed · Shop · ${o.ref} · ${o.itemName} × 1` } });
+      if (o.pay === 'points') await db.pointsEntry.updateMany({ where: { orderId: o.id, kind: 'hold' }, data: { kind: 'redeem', note: `Redeemed · Store · ${o.ref} · ${o.itemName} × 1` } });
       const u = await db.storeOrder.update({ where: { id }, data: { status: 'DELIVERED', settledAt: new Date(), settledBy: actor.name, txId } });
-      await this.notify.notify(o.customerId, 'store', `Shop order ${o.ref} delivered: ${o.itemName}${o.pay === 'cash' ? ` · PKR ${o.cash} added to your water bill` : ` · ${o.points} points used`}`, db);
+      await this.notify.notify(o.customerId, 'store', `Store order ${o.ref} delivered: ${o.itemName}${o.pay === 'cash' ? ` · PKR ${o.cash} added to your water bill` : ` · ${o.points} points used`}`, db);
       await this.audit.log(actor, 'Store order delivered', `${o.ref} · ${o.customer.number} · ${o.customer.name}`, null, {}, db);
       return this.view(u);
     });

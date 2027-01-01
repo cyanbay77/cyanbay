@@ -9,7 +9,7 @@ import '../widgets/app_header.dart';
 import '../widgets/common.dart';
 import '../widgets/svg_icon.dart';
 
-/// Shop: two tabs that are always shown. Shop lists the items (points or cash); My orders lists the orders waiting
+/// Store: two tabs that are always shown. Store lists the items (points or cash); My orders lists the orders waiting
 /// for delivery, then the delivered and cancelled ones. Nothing is charged until delivery; an order can be cancelled within 5 days.
 class StoreScreen extends ConsumerWidget {
   const StoreScreen({super.key});
@@ -55,7 +55,7 @@ class StoreScreen extends ConsumerWidget {
             return [
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 40),
-                child: Text('No orders yet. Items you order from the shop show here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(CB.muted))),
+                child: Text('No orders yet. Items you order from the store show here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(CB.muted))),
               ),
             ];
           }
@@ -101,7 +101,7 @@ class StoreScreen extends ConsumerWidget {
               },
               child: ListView(key: ValueKey(tab), physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
                 Row(children: [
-                  const Expanded(child: Text('Shop', style: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 20, color: Color(CB.ink)))),
+                  const Expanded(child: Text('Store', style: TextStyle(fontFamily: 'SpaceGrotesk', fontWeight: FontWeight.w700, fontSize: 20, color: Color(CB.ink)))),
                   Text('$pts points', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(CB.teal))),
                 ]),
                 const SizedBox(height: 14),
@@ -113,7 +113,7 @@ class StoreScreen extends ConsumerWidget {
                         loading: () => [const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))],
                         error: (e, _) => [Padding(padding: const EdgeInsets.only(top: 14), child: Text('$e', style: const TextStyle(color: Color(CB.muted))))],
                         data: (items) => items.isEmpty
-                            ? [const Padding(padding: EdgeInsets.only(top: 14), child: Text('No items in the shop yet.', style: TextStyle(color: Color(CB.muted))))]
+                            ? [const Padding(padding: EdgeInsets.only(top: 14), child: Text('No items in the store yet.', style: TextStyle(color: Color(CB.muted))))]
                             : [
                                 for (final it in items)
                                   Padding(
@@ -137,7 +137,7 @@ class StoreScreen extends ConsumerWidget {
 
 String _price(Map o) => o['pay'] == 'points' ? '${o['points']} points' : pkr(o['cash']);
 
-/// Shop · My orders, in the same style as the Statement tabs. My orders shows how many are waiting for delivery.
+/// Store · My orders, in the same style as the Statement tabs. My orders shows how many are waiting for delivery.
 class _ShopTabs extends StatelessWidget {
   final String value;
   final int openCount;
@@ -148,7 +148,7 @@ class _ShopTabs extends StatelessWidget {
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(color: const Color(0xFFE6EEF0), borderRadius: BorderRadius.circular(12)),
         child: Row(children: [
-          _tab('shop', 'Shop'),
+          _tab('shop', 'Store'),
           const SizedBox(width: 4),
           _tab('orders', openCount > 0 ? 'My orders ($openCount)' : 'My orders'),
         ]),

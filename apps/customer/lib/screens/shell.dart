@@ -13,7 +13,7 @@ import 'qr_screen.dart';
 import 'statement_screen.dart';
 import 'store_screen.dart';
 
-/// The five tabs; Shop and Profile are not in the bottom bar, they open from Home's tiles. Each draws the dark header (AppHeader) under the status bar.
+/// The five tabs; Store and Profile are not in the bottom bar, they open from Home's tiles. Each draws the dark header (AppHeader) under the status bar.
 class Shell extends ConsumerStatefulWidget {
   const Shell({super.key});
   @override
@@ -49,7 +49,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     if (mounted) ref.invalidate(homeProvider);
   }
 
-  static const _tabs = [('home', 'Home'), ('statement', 'Statement'), ('shop', 'Shop'), ('alerts', 'Notifications'), ('profile', 'Profile')];
+  static const _tabs = [('home', 'Home'), ('statement', 'Statement'), ('shop', 'Store'), ('alerts', 'Notifications'), ('profile', 'Profile')];
   static const _statement = 1, _shop = 2, _profile = 4;
 
   @override

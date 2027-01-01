@@ -8,6 +8,7 @@ Water refill and delivery system for Cyan Bay (Pakistan).
 | Management web app (owner, admin, accountant, branch rep) | `web/` | React, TypeScript | **Phases 3 and 5 done** |
 | Customer app (Play Store) | `apps/customer/` | Flutter, Android | **Phase 4 done** (analyzed and tested; APK not built yet) |
 | Rider app (Play Store) | `apps/rider/` | Flutter, Android | **Phase 2 done** (analyzed and tested; APK not built yet) |
+| Branch rep app | `apps/branch/` | Flutter, Android | Same screens as `branch-web-app/`; test APK built, not released yet |
 
 The clickable prototype of every screen is the reference for what each part must do.
 
