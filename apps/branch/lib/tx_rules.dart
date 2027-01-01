@@ -16,12 +16,12 @@ class Tx {
   final Picked? who;
   final Customer? c;
   final Map<String, int> qty;
-  final String cash, note, search;
+  final String cash, charge, note, search;
   final Entry? entry;
 
-  /// The "Cash received" switch of a refill; off means no cash was taken.
-  final bool cashOn;
-  Tx({required this.form, this.home, this.who, this.c, this.qty = const {}, this.cash = '', this.note = '', this.search = '', this.entry, this.cashOn = true});
+  /// "Full cash received" of a refill: the cash is the whole charge. Unticked, it is what was typed.
+  final bool fullCash;
+  Tx({required this.form, this.home, this.who, this.c, this.qty = const {}, this.cash = '', this.charge = '', this.note = '', this.search = '', this.entry, this.fullCash = true});
 
   EntryEdit? get old => entry?.edit;
   bool get sale => form.isSale;
@@ -37,10 +37,18 @@ class Tx {
   late final int bottles = qty[depId] ?? 0;
   late final int total = isDep ? bottles * (c?.depositRate ?? 0) : items.fold(0, (s, i) => s + i.qty * (i.price ?? 0));
 
+  /// Open litres may be charged PKR 10 more or less than the total (the API's OPEN_SLACK); other refills are charged the total.
+  static const openSlack = 10;
+  late final bool flex = form == FormKey.refill && (qty['OPEN'] ?? 0) > 0;
+  late final int minCharge = max(1, total - openSlack), maxCharge = total + openSlack;
+
+  /// What the customer is charged: the total, or the charge typed for open litres.
+  late final int due = flex && charge.isNotEmpty ? toNum(charge) : total;
+
   /// The balance shown by the API still includes the entry being corrected, so the API alone checks limits for that customer.
   late final bool sameCust = old != null && c != null && old!.customer == c!.number;
   late final int bal = c?.waterBalance ?? 0;
-  late final int cashNum = form == FormKey.refill && !cashOn ? 0 : cash.isNotEmpty ? toNum(cash) : form == FormKey.expense || form == FormKey.payment || c != null || isDep || form == FormKey.give ? 0 : total;
+  late final int cashNum = form == FormKey.refill ? (fullCash ? due : toNum(cash)) : cash.isNotEmpty ? toNum(cash) : form == FormKey.expense || form == FormKey.payment || c != null || isDep || form == FormKey.give ? 0 : total;
   late final int inHand = home?.inHand ?? 0;
   late final int depDue = max(0, c?.depositDue ?? 0);
 
@@ -52,13 +60,13 @@ class Tx {
 
   /// What may be given back in cash: the approved deposit, then the water advance.
   late final int wallet = refundable + advance;
-  late final int most = c == null ? 0 : max(0, bal + total) + (form == FormKey.payment ? depDue : 0) + c!.overpayLimit;
+  late final int most = c == null ? 0 : max(0, bal + due) + (form == FormKey.payment ? depDue : 0) + c!.overpayLimit;
   late final int rentMost = max(0, (c?.depositDue ?? 0) + total);
   late final int withCust = c == null ? 0 : c!.bottles - c!.returnsWaiting;
   bool get pending => who?.status == 'PENDING';
 
   /// The sale is refused: over the credit limit, or deactivated.
-  late final bool refused = c != null && !sameCust && c!.blocked != null && ((sale && total > 0) || (form == FormKey.rent && c!.status == 'DEACTIVATED'));
+  late final bool refused = c != null && !sameCust && c!.blocked != null && ((sale && due > 0) || (form == FormKey.rent && c!.status == 'DEACTIVATED'));
 
   static const pickFirst = 'Pick the customer first.';
 
@@ -69,8 +77,10 @@ class Tx {
     if (pending) return '${who!.name} is waiting for owner approval.';
     if (form.cust == Cust.required && who == null) return pickFirst;
     if (who == null && sale && search.trim().isNotEmpty && total > 0) return 'Tap the customer in the list above, or clear the search box for a walk-in.';
-    if (who == null && sale && cash.isNotEmpty && cashNum > total) return 'Walk-in customers pay exactly PKR ${fmt(total)}. They can’t pay more than what is due.';
-    if (form == FormKey.refill && who == null && total > 0 && (!cashOn || cashNum < total)) return 'Walk-in sales are cash only. Turn on cash received and collect PKR ${fmt(total)}.';
+    // until the customer's prices have loaded there is no total to compare with
+    if (flex && (who == null || c != null) && (due < minCharge || due > maxCharge)) return 'The refill amount can be PKR ${fmt(minCharge)} to PKR ${fmt(maxCharge)}.';
+    if (who == null && sale && cash.isNotEmpty && cashNum > due) return 'Walk-in customers pay exactly PKR ${fmt(due)}. They can’t pay more than what is due.';
+    if (who == null && sale && due > 0 && cashNum < due) return 'Walk-in sales are cash only. Collect PKR ${fmt(due)}.';
     if (form == FormKey.expense && home != null && cashNum > inHand + (old?.amount ?? 0)) return 'You hold only PKR ${fmt(inHand)}. An expense can’t be more than the cash with you.';
     if (c != null && !sameCust && (form == FormKey.payment || sale) && cashNum > most) {
       return 'At most PKR ${fmt(most)} can be taken: ${form == FormKey.payment && depDue > 0 ? 'the water bill and bottle deposit' : 'the bill'} plus PKR ${fmt(c.overpayLimit)} allowed over and above it. Anything above the bill is kept as the customer’s advance.';
@@ -90,7 +100,7 @@ class Tx {
     return '';
   }
 
-  late final bool ready = home != null && (who == null || c != null) && (form == FormKey.expense || form == FormKey.payment || form == FormKey.give ? cashNum > 0 : isDep ? bottles > 0 : total > 0);
+  late final bool ready = home != null && (who == null || c != null) && (form == FormKey.expense || form == FormKey.payment || form == FormKey.give ? cashNum > 0 : isDep ? bottles > 0 : due > 0);
   late final bool canPost = ready && block.isEmpty && !home!.closed;
 
   /// The line under the cash box.
@@ -104,14 +114,14 @@ class Tx {
     if (form == FormKey.giveBack) return c == null ? 'Paid from your cash.' : refundable > 0 ? 'Paid from your cash. PKR ${fmt(max(0, refundable - cashNum))} stays refundable.' : 'Nothing to give yet: the deposit is refundable once the owner or admin approves the return.';
     if (c != null) return sameCust ? 'The customer’s balance is worked out again when you save.' : _balanceAfter(c);
     if (form == FormKey.payment) return 'Balance after: PKR 0';
-    if (total == 0) return 'Add the bottles or litres first.';
-    return cashNum < total ? 'Walk-in sales are cash only.' : 'Change to give: PKR ${fmt(cashNum - total)}';
+    if (due == 0) return 'Add the bottles or litres first.';
+    return cashNum < due ? 'Walk-in sales are cash only.' : 'Change to give: PKR ${fmt(cashNum - due)}';
   }
 
   /// Cash pays the water bill first, then any deposit due, and the rest is an advance: the same split as the API.
   String _balanceAfter(Customer c) {
-    final due = c.waterBalance + total, toWater = min(cashNum, max(0, due)), deposit = min(cashNum - toWater, max(0, c.depositDue));
-    return 'Balance after: PKR ${money(due - (cashNum - deposit))}${deposit > 0 ? ' · PKR ${fmt(deposit)} goes to the deposit due' : ''}';
+    final owed = c.waterBalance + due, toWater = min(cashNum, max(0, owed)), deposit = min(cashNum - toWater, max(0, c.depositDue));
+    return 'Balance after: PKR ${money(owed - (cashNum - deposit))}${deposit > 0 ? ' · PKR ${fmt(deposit)} goes to the deposit due' : ''}';
   }
 
   String get button => entry != null ? 'Save changes' : switch (form) {
@@ -120,6 +130,6 @@ class Tx {
         FormKey.rent => 'Rent out bottle · cash PKR ${fmt(cashNum)}',
         FormKey.giveBack => 'Receive bottle back · $bottles × 19L',
         FormKey.give => 'Give cash · PKR ${fmt(cashNum)}',
-        _ => 'Post ${form.label.toLowerCase()} · PKR ${fmt(total)}',
+        _ => 'Post ${form.label.toLowerCase()} · PKR ${fmt(due)}',
       };
 }

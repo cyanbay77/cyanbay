@@ -50,9 +50,12 @@ class EntryEdit {
   final Map<String, int> items;
   final int cash;
   final int? amount;
-  const EntryEdit({this.customer, this.category, this.note, this.items = const {}, this.cash = 0, this.amount});
+
+  /// What a sale was charged; open litres may differ a little from litres × price.
+  final int? bill;
+  const EntryEdit({this.customer, this.category, this.note, this.items = const {}, this.cash = 0, this.amount, this.bill});
   EntryEdit.of(Json j)
-      : this(customer: j['customer'], category: j['category'], note: j['note'], items: {for (final i in rowsOf(j['items'])) i['productId']: _int(i['qty'])}, cash: _int(j['cash']), amount: (j['amount'] as num?)?.round());
+      : this(customer: j['customer'], category: j['category'], note: j['note'], items: {for (final i in rowsOf(j['items'])) i['productId']: _int(i['qty'])}, cash: _int(j['cash']), amount: (j['amount'] as num?)?.round(), bill: (j['bill'] as num?)?.round());
 }
 
 class Customer {

@@ -118,23 +118,70 @@ void main() {
     final first = s.lastTo('/branch/counter-sales')['clientId'];
     s.answers['/branch/counter-sales'] = (201, {'ref': 'CS-1', 'duplicate': false});
     await press(t, 'Post water refill · PKR 180');
-    expect(s.lastTo('/branch/counter-sales'), {'customerId': 'c1', 'items': [{'productId': 'R19', 'qty': 2}], 'cash': 0, 'clientId': first});
+    expect(s.lastTo('/branch/counter-sales'), {'customerId': 'c1', 'items': [{'productId': 'R19', 'qty': 2}], 'cash': 180, 'bill': 180, 'clientId': first});
     expect(find.text('CS-1 posted: PKR 180 water refill for Ayesha Khan.'), findsOneWidget);
     expect(find.text('New transaction'), findsOneWidget);
     await shut(t);
   });
 
-  testWidgets('a walk-in refill needs the cash switched on', (t) async {
+  testWidgets('a walk-in refill takes the full cash unless unticked', (t) async {
     final s = await open(t);
     await press(t, 'Water refill');
     await press(t, '+');
-    expect(find.textContaining('Turn on cash received'), findsOneWidget);
-    await press(t, 'Cash received');
+    expect(find.text('Amount (PKR)'), findsNothing);
+    await press(t, 'Full cash received');
+    expect(find.text('Walk-in sales are cash only. Collect PKR 100.'), findsOneWidget);
     await t.enterText(find.byType(TextField).last, '100');
     await t.pumpAndSettle();
     await press(t, 'Post water refill · PKR 100');
     final b = s.lastTo('/branch/counter-sales');
-    expect((b['cash'], b.containsKey('customerId')), (100, false));
+    expect((b['cash'], b['bill'], b.containsKey('customerId')), (100, 100, false));
+    await shut(t);
+  });
+
+  for (final scale in [1.0, 1.5]) {
+    testWidgets('open litres: the charge can be rounded, and starts again with other litres (text × $scale)', (t) async {
+      final s = await open(t, textScale: scale);
+      await press(t, 'Water refill');
+      expect(find.text('Charge (PKR)'), findsNothing);
+      await t.enterText(box('0'), '24');
+      await t.pumpAndSettle();
+      expect(find.text('Open litres can be charged PKR 10 more or less, from PKR 86 to PKR 106.'), findsOneWidget);
+      await t.enterText(box('96'), '107');
+      await t.pumpAndSettle();
+      expect(find.text('The refill amount can be PKR 86 to PKR 106.'), findsOneWidget);
+      await t.enterText(box('96'), '100');
+      await t.pumpAndSettle();
+      expect(find.text('Post water refill · PKR 100'), findsOneWidget);
+      await t.enterText(box('0'), '25');
+      await t.pumpAndSettle();
+      expect(find.text('Post water refill · PKR 100'), findsOneWidget); // 25 × 4, no longer the typed charge
+      expect(t.widget<TextField>(box('100')).controller!.text, '');
+      await t.enterText(box('100'), '95');
+      await t.pumpAndSettle();
+      await press(t, 'Post water refill · PKR 95');
+      final b = s.lastTo('/branch/counter-sales');
+      expect((b['cash'], b['bill']), (95, 95));
+      expect(b['items'], [{'productId': 'OPEN', 'qty': 25}]);
+      await shut(t);
+    });
+  }
+
+  testWidgets('correcting a refill keeps its charge and full cash', (t) async {
+    final s = await open(t);
+    s.answers['/branch/entries'] = (200, {'opening': 0, 'salesToday': 100, 'count': 1, 'rows': [
+      {
+        'id': 't2', 'ref': 'CS-8', 'type': 'counterSale', 'note': '24 × OPEN', 'other': 'Walk-in', 'date': '2026-12-31', 'createdAt': '2026-12-31T09:05:00Z', 'amount': 100, 'paid': 100, 'move': 100, 'balance': 4500, 'locked': false,
+        'edit': {'customer': null, 'items': [{'productId': 'OPEN', 'qty': 24}], 'cash': 100, 'bill': 100, 'amount': 100, 'category': null, 'note': null},
+      },
+    ]});
+    s.answers['/branch/entries/t2'] = (200, {'ref': 'CS-8'});
+    await press(t, 'Actions');
+    await press(t, "Today's entries");
+    await press(t, 'Edit');
+    expect(t.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, true);
+    await press(t, 'Save changes');
+    expect(s.lastTo('/branch/entries/t2'), {'customerId': null, 'items': [{'productId': 'OPEN', 'qty': 24}], 'cash': 100, 'bill': 100});
     await shut(t);
   });
 
@@ -147,7 +194,7 @@ void main() {
     await press(t, '+');
     await press(t, 'Save changes');
     expect(s.sent.last.$1, 'PATCH');
-    expect(s.lastTo('/branch/entries/t1'), {'customerId': 'c1', 'items': [{'productId': 'R19', 'qty': 3}], 'cash': 100});
+    expect(s.lastTo('/branch/entries/t1'), {'customerId': 'c1', 'items': [{'productId': 'R19', 'qty': 3}], 'cash': 100, 'bill': 270});
     await shut(t);
   });
 

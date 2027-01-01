@@ -4,35 +4,58 @@ import 'package:cyanbay_branch/forms.dart';
 import 'package:cyanbay_branch/tx_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const home = HomeData(inHand: 1000, products: [Product(id: 'R19', name: '19L refill', group: 'refill', price: 100), Product(id: 'B19', name: '19L bottle', group: 'sell', price: 1500, stock: 3)]);
+const home = HomeData(inHand: 1000, products: [Product(id: 'R19', name: '19L refill', group: 'refill', price: 100), Product(id: 'OPEN', name: 'Open water', group: 'refill', price: 4), Product(id: 'B19', name: '19L bottle', group: 'sell', price: 1500, stock: 3)]);
 Customer cust({int water = 300, int due = 200, int bottles = 2, int waiting = 0, String? blocked, String status = 'ACTIVE'}) =>
-    Customer(id: 'c', number: 'CB-000101', name: 'Ayesha', waterBalance: water, depositDue: due, overpayLimit: 500, bottles: bottles, returnsWaiting: waiting, depositRate: 1000, blocked: blocked, status: status, rates: const {'R19': 90});
-Tx tx(FormKey f, {Customer? c, Map<String, int> qty = const {}, String cash = '', String note = '', String search = '', Entry? entry, HomeData? h = home, bool on = true}) =>
-    Tx(form: f, home: h, who: c == null ? null : (number: c.number, name: c.name, status: c.status), c: c, qty: qty, cash: cash, note: note, search: search, entry: entry, cashOn: on);
+    Customer(id: 'c', number: 'CB-000101', name: 'Ayesha', waterBalance: water, depositDue: due, overpayLimit: 500, bottles: bottles, returnsWaiting: waiting, depositRate: 1000, blocked: blocked, status: status, rates: const {'R19': 90, 'OPEN': 4});
+Tx tx(FormKey f, {Customer? c, Map<String, int> qty = const {}, String cash = '', String charge = '', String note = '', String search = '', Entry? entry, HomeData? h = home, bool full = true}) =>
+    Tx(form: f, home: h, who: c == null ? null : (number: c.number, name: c.name, status: c.status), c: c, qty: qty, cash: cash, charge: charge, note: note, search: search, entry: entry, fullCash: full);
 
 void main() {
-  test('refill: the cash switch', () {
-    expect(tx(FormKey.refill, qty: {'R19': 2}, on: false).block, 'Walk-in sales are cash only. Turn on cash received and collect PKR 200.');
-    expect(tx(FormKey.refill, qty: {'R19': 2}, cash: '150').canPost, false);
-    final t = tx(FormKey.refill, c: cust(), qty: {'R19': 2}, on: false);
+  test('refill: full cash, or what was typed', () {
+    expect(tx(FormKey.refill, qty: {'R19': 2}, full: false).block, 'Walk-in sales are cash only. Collect PKR 200.');
+    expect(tx(FormKey.refill, qty: {'R19': 2}, cash: '150', full: false).canPost, false);
+    expect(tx(FormKey.refill, qty: {'R19': 2}, cash: '200', full: false).canPost, true);
+    final t = tx(FormKey.refill, c: cust(), qty: {'R19': 2}, full: false);
     expect((t.cashNum, t.canPost), (0, true));
+    expect(tx(FormKey.refill, c: cust(), qty: {'R19': 2}).cashNum, 180);
     expect(tx(FormKey.refill).after, 'Add the bottles or litres first.');
+  });
+
+  test('open litres: charged PKR 10 more or less than the total', () {
+    final t = tx(FormKey.refill, qty: {'OPEN': 24}, charge: '100');
+    expect((t.total, t.due, t.cashNum, t.canPost, t.button), (96, 100, 100, true, 'Post water refill · PKR 100'));
+    expect(tx(FormKey.refill, qty: {'OPEN': 24}).due, 96);
+    for (final ok in ['86', '106']) { expect(tx(FormKey.refill, qty: {'OPEN': 24}, charge: ok).canPost, true, reason: ok); }
+    for (final no in ['85', '107', '0']) { expect(tx(FormKey.refill, qty: {'OPEN': 24}, charge: no).block, 'The refill amount can be PKR 86 to PKR 106.', reason: no); }
+    expect(tx(FormKey.refill, qty: {'OPEN': 1}, charge: '1').canPost, true);
+    expect(tx(FormKey.refill, qty: {'OPEN': 1}, charge: '0').block, 'The refill amount can be PKR 1 to PKR 14.');
+    // bottles sold with open litres share the one charge; bottles alone are always the total
+    expect(tx(FormKey.refill, qty: {'R19': 1, 'OPEN': 24}, charge: '200').due, 200);
+    expect(tx(FormKey.refill, qty: {'R19': 2}, charge: '205').due, 200);
+    // the charge, not the total, decides the cash and the balance
+    expect(tx(FormKey.refill, qty: {'OPEN': 24}, charge: '100', cash: '96', full: false).block, 'Walk-in sales are cash only. Collect PKR 100.');
+    final c = tx(FormKey.refill, c: cust(due: 0), qty: {'OPEN': 24}, charge: '100', cash: '50', full: false);
+    expect((c.most, c.after), (900, 'Balance after: PKR 350'));
+  });
+
+  test('a walk-in pays a bottle sale in full', () {
+    expect(tx(FormKey.sell, qty: {'B19': 1}, cash: '1000').block, 'Walk-in sales are cash only. Collect PKR 1,500.');
+    expect(tx(FormKey.sell, qty: {'B19': 1}).canPost, true);
   });
 
   test('walk-in: cash is the total by default, never more', () {
     final t = tx(FormKey.refill, qty: {'R19': 2});
     expect((t.total, t.cashNum, t.canPost), (200, 200, true));
-    expect(tx(FormKey.refill, qty: {'R19': 2}, cash: '250').block, startsWith('Walk-in customers pay exactly PKR 200'));
+    expect(tx(FormKey.refill, qty: {'R19': 2}, cash: '250', full: false).block, startsWith('Walk-in customers pay exactly PKR 200'));
     expect(tx(FormKey.refill, qty: {'R19': 2}, search: 'aye').block, startsWith('Tap the customer'));
     expect(tx(FormKey.refill).canPost, false);
   });
 
-  test("customer: his own price, no cash by default, bill first, then the deposit", () {
-    final t = tx(FormKey.refill, c: cust(), qty: {'R19': 2}, cash: '600');
+  test("customer: his own price, bill first, then the deposit", () {
+    final t = tx(FormKey.refill, c: cust(), qty: {'R19': 2}, cash: '600', full: false);
     expect((t.total, t.block), (180, ''));
     expect(t.after, 'Balance after: PKR 0 · PKR 120 goes to the deposit due');
-    expect(tx(FormKey.refill, c: cust(), qty: {'R19': 2}).cashNum, 0);
-    expect(tx(FormKey.refill, c: cust(), qty: {'R19': 2}, cash: '981').block, startsWith('At most PKR 980'));
+    expect(tx(FormKey.refill, c: cust(), qty: {'R19': 2}, cash: '981', full: false).block, startsWith('At most PKR 980'));
     expect(tx(FormKey.payment, c: cust(due: 0), cash: '400').after, 'Balance after: PKR −100');
   });
 
