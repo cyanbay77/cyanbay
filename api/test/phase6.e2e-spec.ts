@@ -116,6 +116,24 @@ describe('Phase 6: branch rep', () => {
     expect(await balance('ar:' + ids.ali)).toBe(-100);
   });
 
+  it('open litres: the charged refill can move by PKR 10; cash collected is separate', async () => {
+    await post('rep', '/branch/counter-sales', { customerId: ids.ali, items: [{ productId: 'R19', qty: 1 }], cash: 100, bill: 110 }, 400);
+    await post('rep', '/branch/counter-sales', { customerId: ids.ali, items: [{ productId: 'OPEN', qty: 10 }], cash: 0, bill: 61 }, 400);
+    const open = await balance('rev:open'), ar = await balance('ar:' + ids.ali);
+    const s = (await post('rep', '/branch/counter-sales', { customerId: ids.ali, items: [{ productId: 'R19', qty: 2 }, { productId: 'OPEN', qty: 10 }], cash: 40, bill: 260 })).body;
+    expect(s.bill).toBe(260); // 2 × 100 + 10 × 5 = 250, charged 260
+    const t = await prisma.transaction.findUniqueOrThrow({ where: { ref: s.ref } });
+    expect(t.data).toMatchObject({ bill: 260, listBill: 250, adjust: 10, cash: 40 });
+    expect(await balance('rev:open')).toBe(open - 60);
+    expect(await balance('ar:' + ids.ali)).toBe(ar + 220);
+    await post('rep', '/branch/counter-sales', { items: [{ productId: 'OPEN', qty: 10 }], cash: 50, bill: 60 }, 400);
+    const w = (await post('rep', '/branch/counter-sales', { items: [{ productId: 'OPEN', qty: 10 }], cash: 60, bill: 60 })).body;
+    expect(w.bill).toBe(60);
+    const e = await entry(s.ref);
+    await patch('rep', e.id, { items: [{ productId: 'R19', qty: 2 }, { productId: 'OPEN', qty: 10 }], cash: 40, bill: 240 });
+    expect((await prisma.transaction.findUniqueOrThrow({ where: { id: e.id } })).data).toMatchObject({ bill: 240, listBill: 250, adjust: -10 });
+  });
+
   it('over the credit limit or deactivated: no sale, payment still taken; customer and owner are told once', async () => {
     await post('rep', '/branch/counter-sales', { customerId: ids.debtor, items: [{ productId: 'R19', qty: 5 }], cash: 0 });
     for (let i = 0; i < 2; i++) await post('rep', '/branch/counter-sales', { customerId: ids.debtor, items: [{ productId: 'R19', qty: 1 }], cash: 120 }, 400);

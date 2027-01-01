@@ -24,6 +24,7 @@ class EditDto {
   @IsOptional() @IsInt() @Min(0) depositPart?: number;
   @ValidateIf((_, v) => v != null) @IsString() customerId?: string | null;
   @IsOptional() @IsInt() amount?: number;
+  @IsOptional() @IsInt() @Min(0) bill?: number;
   @IsOptional() @IsString() category?: string;
   @IsOptional() @IsString() note?: string;
   @IsOptional() @IsString() reference?: string;

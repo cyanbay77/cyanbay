@@ -101,6 +101,14 @@ export class ReportsService {
         let left = s.revenue;
         s.parts.forEach((p, i) => { p.sales = i === s.parts.length - 1 ? left : Math.round((s.revenue * p.litres) / (s.litres || 1)); left -= p.sales; });
       }
+      if (t.type === 'counterSale' && d.bill != null) { // charged refill amount, including an open-litre ±10
+        const charged = Number(d.bill), diff = charged - s.revenue;
+        if (Number.isInteger(charged) && diff) {
+          s.revenue = charged;
+          const open = s.parts.find((p) => p.productId === 'OPEN');
+          if (open) open.sales += diff; else if (s.parts.length) s.parts[s.parts.length - 1].sales += diff;
+        }
+      }
       return s;
     });
   }
